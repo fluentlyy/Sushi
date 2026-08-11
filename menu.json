@@ -95,7 +95,7 @@
       "name": "Сет Філадельфія",
       "description": "Філадельфія чілі, філадельфія краб, філадельфія ДеЛюкс, тайфун",
       "price": 899,
-      "image": "imgs/sets/philadelphia.png",
+      "image": "imgs/placeholder.jpg",
       "weight": 940,
       "isNew": "",
       "onSale": ""
@@ -155,7 +155,7 @@
       "name": "Сет 'Морський'",
       "description": "Інджой, міо, нобу, спайс краб",
       "price": 499,
-      "image": "imgs/sets/morskii.png",
+      "image": "imgs/placeholder.jpg",
       "weight": 965,
       "isNew": "",
       "onSale": ""
@@ -175,7 +175,7 @@
       "name": "Сет Міні Дракон",
       "description": "Філадельфія 1/2, Філадельфія копчена 1/2, Червоний дракон 1/2, Філадельфія креветка 1/2, Срібний дракон 1/2, Восьминіг 1/2",
       "price": 499,
-      "image": "imgs/sets/mini-drakon.png",
+      "image": "imgs/placeholder.jpg",
       "weight": 800,
       "isNew": true,
       "onSale": ""
