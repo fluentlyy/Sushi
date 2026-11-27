@@ -1,0 +1,89 @@
+/**
+ * Application bootstrapper for Sushi Bar Berdichev.
+ */
+
+import { fetchMenu } from "./api.js";
+import { initCart } from "./cart.js";
+import { initCheckout, openCheckoutModal } from "./checkout.js";
+import { initHeader } from "./header.js";
+import {
+  initMenuEvents,
+  renderCategoryNav,
+  renderMenuGrid,
+  selectCategory,
+} from "./menu.js";
+import { initReviews } from "./reviews.js";
+import { store, syncCartWithCatalog } from "./state.js";
+import { initOverlayListeners, showToast } from "./ui.js";
+
+async function loadCatalog() {
+  try {
+    const data = await fetchMenu();
+    store.categories = data.categories || [];
+    syncCartWithCatalog(data.items || []);
+  } catch (err) {
+    console.error("Failed to fetch /api/menu, trying fallback menu.json:", err);
+    // Graceful static fallback if previewed without backend
+    const res = await fetch("./menu.json");
+    const raw = await res.json();
+    const labelMap = {
+      sets: "Сети",
+      rolls: "Роли",
+      philadelfii: "Філадельфії",
+      hot: "Гарячі роли",
+      sushi: "Суші",
+      "soupes-salades": "Гаряче та салати",
+      drinks: "Напої",
+      extra: "Доповнення",
+    };
+    const items = [];
+    const categories = [];
+    for (const [slug, list] of Object.entries(raw)) {
+      categories.push({ slug, label: labelMap[slug] || slug, count: list.length });
+      for (const it of list) {
+        items.push({
+          ...it,
+          category: slug,
+          category_label: labelMap[slug] || slug,
+          is_new: Boolean(it.isNew),
+          on_sale: Boolean(it.onSale),
+          unit: it.unit || "г",
+        });
+      }
+    }
+    store.categories = categories;
+    syncCartWithCatalog(items);
+    showToast("Працює локальний режим каталогу", "default");
+  }
+}
+
+async function bootstrap() {
+  initOverlayListeners();
+  initHeader({
+    onSelectCategory: (cat, opts) => selectCategory(cat, opts),
+  });
+  initCart({ onOpenCheckout: openCheckoutModal });
+  initCheckout();
+  initMenuEvents();
+  initReviews();
+
+  await loadCatalog();
+
+  const params = new URLSearchParams(window.location.search);
+  const initialCat = params.get("category");
+
+  if (initialCat === "report") {
+    store.activeCategory = "new";
+    renderCategoryNav();
+    renderMenuGrid();
+    document.getElementById("reviews")?.scrollIntoView({ behavior: "smooth" });
+  } else if (initialCat) {
+    selectCategory(initialCat, { pushHistory: false });
+  } else {
+    store.activeCategory = "new";
+    renderCategoryNav();
+    renderMenuGrid();
+  }
+}
+
+window.addEventListener("DOMContentLoaded", bootstrap);

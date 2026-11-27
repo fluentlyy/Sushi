@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sushi Bar Berdichev — Доставка суші, ролів та сетів у Бердичеві</title>
+    <meta
+      name="description"
+      content="Sushi Bar Berdichev — свіжі роли, авторські сети, гарячі роли та суші з безкоштовною доставкою по Бердичеву від 350 грн. Щодня з 11:00 до 21:00."
+    />
+    <link rel="icon" type="image/png" href="./imgs/logo.png" />
+    <link rel="stylesheet" href="./css/reset.css" />
+    <link rel="stylesheet" href="./css/styles.css" />
+  </head>
+  <body>
+    <!-- Sticky Header & Category Strip -->
+    <header class="site-header" id="siteHeader">
+      <div class="container header-top">
+        <a href="#top" class="brand" id="brandLink" aria-label="Sushi Bar Berdichev — на головну">
+          <img
+            src="./imgs/logo.png"
+            alt="Логотип Sushi Bar Berdichev"
+            class="brand__img"
+            width="62"
+            height="35"
+          />
+          <span class="brand__text">
+            <span class="brand__title">SUSHI BAR</span>
+            <span class="brand__subtitle">BERDICHEV</span>
+          </span>
+        </a>
+
+        <nav class="main-nav" aria-label="Головна навігація">
+          <a href="#menu" class="main-nav__link">Меню</a>
+          <a href="#delivery" class="main-nav__link">Оплата й доставка</a>
+          <a href="#about" class="main-nav__link">Про нас</a>
+          <a href="#reviews" class="main-nav__link">Відгуки</a>
+          <a href="#location" class="main-nav__link">Контакти</a>
+        </nav>
+
+        <div class="header-meta">
+          <div class="header-info">
+            <span class="status-pill" id="openStatusPill">Працюємо • 11:00–21:00</span>
+            <a href="tel:+380686741820" class="header-info__phone">068-674-18-20</a>
+          </div>
+
+          <div class="header-actions">
+            <button
+              type="button"
+              class="header-cart-btn"
+              id="headerCartBtn"
+              aria-label="Відкрити кошик"
+            >
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="9" cy="20" r="1.5" />
+                <circle cx="19" cy="20" r="1.5" />
+                <path d="M3 3h2l2.4 12.2a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6" />
+              </svg>
+              <span class="header-cart-btn__label" id="headerCartTotal">Кошик</span>
+              <span class="header-cart-btn__badge" id="headerCartBadge">0</span>
+            </button>
+
+            <button
+              type="button"
+              class="burger-btn"
+              id="burgerBtn"
+              aria-label="Відкрити меню навігації"
+              aria-expanded="false"
+              aria-controls="mobileDrawer"
+            >
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="category-bar">
+        <div class="container">
+          <nav class="category-strip" id="categoryNav" aria-label="Категорії меню">
+            <!-- Populated dynamically from /api/menu -->
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero Showcase -->
+      <section class="hero" aria-label="Головний банер">
+        <div class="container hero__grid">
+          <div class="hero__content">
+            <span class="hero__eyebrow">Перший суші-бар Бердичева • Щодня 11:00–21:00</span>
+            <h1 class="hero__title">
+              Свіжі роли та сети, приготовані <span class="text-accent">після вашого замовлення</span>
+            </h1>
+            <p class="hero__subtitle">
+              Готуємо з-під ножа зі свіжого лосося, вугра та сиру Філадельфія.
+              Швидка локальна доставка по Бердичеву — безкоштовно від 350 грн.
+            </p>
+            <div class="hero__actions">
+              <a href="#menu" class="btn btn--primary" id="heroBrowseBtn">Переглянути меню</a>
+              <button type="button" class="btn btn--secondary" id="heroSetsBtn">
+                Обрати сет для компанії
+              </button>
+            </div>
+            <div class="hero__highlights">
+              <div>
+                <span class="hero-stat__val">Від 350 ₴</span>
+                <span class="hero-stat__label">Безкоштовна доставка</span>
+              </div>
+              <div>
+                <span class="hero-stat__val">129 позицій</span>
+                <span class="hero-stat__label">Сети, роли, суші та супи</span>
+              </div>
+              <div>
+                <span class="hero-stat__val">100% свіжість</span>
+                <span class="hero-stat__label">Жодних заготовок</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hero__visual">
+            <div class="hero-frame" id="heroShowcaseCard" role="button" tabindex="0" aria-label="Переглянути Філадельфія преміум">
+              <img
+                src="./imgs/philadelphia/philadelphia-premium.png"
+                alt="Філадельфія преміум з лососем, вугром та ікрою тобіко"
+                decoding="async"
+              />
+              <div class="hero-frame__caption">
+                <div>
+                  <div class="hero-frame__dish">Філадельфія преміум</div>
+                  <div class="hero-frame__meta">Лосось, вугор, ікра тобіко • 370 г</div>
+                </div>
+                <div class="hero-frame__price">325 ₴</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Menu Section -->
+      <section class="section" id="menu" aria-labelledby="menuTitle">
+        <div class="container">
+          <div class="section-header">
+            <div>
+              <span class="section-eyebrow">Меню суші-бару</span>
+              <h2 class="section-title" id="menuTitle">Новинки</h2>
+            </div>
+            <span class="section-count" id="menuCount"></span>
+          </div>
+
+          <div class="menu-toolbar">
+            <div class="search-box">
+              <svg
+                class="search-box__icon"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <label for="menuSearch" class="sr-only">Пошук у меню</label>
+              <input
+                type="search"
+                id="menuSearch"
+                class="search-box__input"
+                placeholder="Пошук за назвою або інгредієнтом (лосось, вугор...)"
+                autocomplete="off"
+              />
+              <button
+                type="button"
+                id="clearSearchBtn"
+                class="search-box__clear"
+                aria-label="Очистити пошук"
+                hidden
+              >
+                &times;
+              </button>
+            </div>
+
+            <div class="sort-wrap">
+              <label for="menuSort" class="sort-wrap__label">Сортування:</label>
+              <select id="menuSort" class="sort-select">
+                <option value="default">За замовчуванням</option>
+                <option value="price_asc">Спочатку дешевші</option>
+                <option value="price_desc">Спочатку дорожчі</option>
+                <option value="weight_desc">За найбільшою вагою</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="filter-chips" id="tagFilters" role="group" aria-label="Фільтр за інгредієнтами">
+            <button type="button" class="chip is-active" data-tag="">Усі</button>
+            <button type="button" class="chip" data-tag="salmon">Лосось</button>
+            <button type="button" class="chip" data-tag="eel">Вугор</button>
+            <button type="button" class="chip" data-tag="shrimp">Креветка</button>
+            <button type="button" class="chip" data-tag="tuna">Тунець</button>
+            <button type="button" class="chip" data-tag="spicy">Гострі</button>
+          </div>
+
+          <ul class="menu-grid" id="menuGrid" aria-live="polite">
+            <!-- Rendered dynamically -->
+          </ul>
+
+          <div class="menu-pagination" id="menuPagination"></div>
+        </div>
+      </section>
+
+      <!-- Delivery & Payment Section -->
+      <section class="section section--alt" id="delivery" aria-labelledby="deliveryTitle">
+        <div class="container">
+          <div class="section-header">
+            <div>
+              <span class="section-eyebrow">Умови сервісу</span>
+              <h2 class="section-title" id="deliveryTitle">Оплата та доставка</h2>
+            </div>
+          </div>
+
+          <div class="info-grid">
+            <article class="info-card">
+              <div class="info-card__icon" aria-hidden="true">🚚</div>
+              <h3 class="info-card__title">Безкоштовно від 350 ₴</h3>
+              <p class="info-card__text">
+                Доставляємо по місту Бердичів безкоштовно при замовленні від 350 грн.
+                Для замовлень до 350 грн доставка здійснюється за тарифом таксі.
+              </p>
+            </article>
+
+            <article class="info-card">
+              <div class="info-card__icon" aria-hidden="true">⏱️</div>
+              <h3 class="info-card__title">Мінімальне замовлення — 150 ₴</h3>
+              <p class="info-card__text">
+                Приймаємо замовлення щодня без вихідних з 11:00 до 21:00.
+                Готуємо одразу після підтвердження оператором.
+              </p>
+            </article>
+
+            <article class="info-card">
+              <div class="info-card__icon" aria-hidden="true">🏪</div>
+              <h3 class="info-card__title">Самовивіз із закладу</h3>
+              <p class="info-card__text">
+                Забирайте замовлення самостійно за адресою: м. Бердичів,
+                вул. Віталія Дульчика, 3 — завжди безкоштовно.
+              </p>
+            </article>
+
+            <article class="info-card">
+              <div class="info-card__icon" aria-hidden="true">💳</div>
+              <h3 class="info-card__title">Зручна оплата</h3>
+              <p class="info-card__text">
+                Сплачуйте готівкою при отриманні (підготуємо решту з потрібної купюри)
+                або банківською карткою кур'єру / у закладі.
+              </p>
+            </article>
+          </div>
+
+          <!-- Order Status Tracker -->
+          <div class="status-checker">
+            <div>
+              <h3 class="info-card__title">Перевірити статус замовлення</h3>
+              <p class="info-card__text">
+                Введіть номер замовлення (наприклад, <strong>SB-20261126-A1B2</strong>) та останні 4 цифри телефону.
+              </p>
+            </div>
+            <form class="status-checker__form" id="orderLookupForm" novalidate>
+              <div class="form-field">
+                <label for="lookupOrderNumber" class="form-label">Номер замовлення</label>
+                <input
+                  type="text"
+                  id="lookupOrderNumber"
+                  class="form-input"
+                  placeholder="SB-YYYYMMDD-XXXX"
+                  required
+                />
+              </div>
+              <div class="form-field" style="max-width: 210px">
+                <label for="lookupPhoneLast4" class="form-label">Останні 4 цифри телефону</label>
+                <input
+                  type="text"
+                  id="lookupPhoneLast4"
+                  class="form-input"
+                  placeholder="1820"
+                  maxlength="4"
+                  inputmode="numeric"
+                  required
+                />
+              </div>
+              <button type="submit" class="btn btn--secondary" id="lookupSubmitBtn">
+                Перевірити
+              </button>
+            </form>
+            <div class="status-checker__result" id="orderLookupResult" hidden></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- About Us Section -->
+      <section class="section" id="about" aria-labelledby="aboutTitle">
+        <div class="container about-grid">
+          <div class="about-copy">
+            <span class="section-eyebrow">Наша історія</span>
+            <h2 class="section-title" id="aboutTitle">
+              Хто ми такі і чому ти полюбиш наш суші-бар
+            </h2>
+            <p>
+              <strong>Sushi Bar Berdichev</strong> — перший суші-бар у нашому місті.
+              З моменту відкриття ми ставимо собі одну мету — дарувати гостям
+              справжнє задоволення від якісної японської кухні.
+            </p>
+            <p>
+              Ми готуємо кожне замовлення з нуля — лише зі свіжих продуктів,
+              професійно та з турботою. Завдяки локальній доставці ми завжди
+              привозимо гарячі роли теплими, а класичні роли — ідеально свіжими.
+            </p>
+            <div class="about-pillars">
+              <div class="pillar">
+                <div class="pillar__title">Свіжі інгредієнти</div>
+                <div class="pillar__desc">Добірний лосось, вугор, крем-сир і хрусткі овочі</div>
+              </div>
+              <div class="pillar">
+                <div class="pillar__title">Готуємо з-під ножа</div>
+                <div class="pillar__desc">Жодних вітринних заготовок — тільки свіжа скрутка</div>
+              </div>
+              <div class="pillar">
+                <div class="pillar__title">Чесна вага</div>
+                <div class="pillar__desc">Щедрі порції начинки та прозорий склад кожної страви</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="about-visual">
+            <img
+              src="./imgs/sets/philadelphia.png"
+              alt="Сет Філадельфія від Sushi Bar Berdichev"
+              loading="lazy"
+              decoding="async"
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- Reviews Section -->
+      <section class="section section--alt" id="reviews" aria-labelledby="reviewsTitle">
+        <div class="container">
+          <div class="section-header">
+            <div>
+              <span class="section-eyebrow">Думка гостей</span>
+              <h2 class="section-title" id="reviewsTitle">Відгуки клієнтів</h2>
+            </div>
+          </div>
+
+          <div class="reviews-layout">
+            <div class="review-form-card">
+              <div class="rating-summary">
+                <span class="rating-summary__score" id="reviewsAvgScore">—</span>
+                <div class="rating-summary__meta">
+                  <div id="reviewsStarsSummary">Оцінка гостей</div>
+                  <div id="reviewsTotalCount">Завантаження...</div>
+                </div>
+              </div>
+
+              <form id="reviewForm" class="checkout-form" novalidate>
+                <div class="form-field">
+                  <label for="reviewAuthor" class="form-label">Ваше ім'я</label>
+                  <input
+                    type="text"
+                    id="reviewAuthor"
+                    name="author_name"
+                    class="form-input"
+                    placeholder="Наприклад, Олександр"
+                    maxlength="60"
+                    required
+                  />
+                </div>
+
+                <div class="form-field">
+                  <span class="form-label">Ваша оцінка</span>
+                  <div class="star-picker" id="starPicker" role="radiogroup" aria-label="Оцінка від 1 до 5">
+                    <button type="button" class="star-btn is-active" data-rating="1" aria-label="1 зірка">★</button>
+                    <button type="button" class="star-btn is-active" data-rating="2" aria-label="2 зірки">★</button>
+                    <button type="button" class="star-btn is-active" data-rating="3" aria-label="3 зірки">★</button>
+                    <button type="button" class="star-btn is-active" data-rating="4" aria-label="4 зірки">★</button>
+                    <button type="button" class="star-btn is-active" data-rating="5" aria-label="5 зірок">★</button>
+                  </div>
+                  <input type="hidden" id="reviewRating" name="rating" value="5" />
+                </div>
+
+                <div class="form-field">
+                  <label for="reviewComment" class="form-label">Ваш відгук</label>
+                  <textarea
+                    id="reviewComment"
+                    name="comment"
+                    class="form-textarea"
+                    placeholder="Поділіться враженнями про роли, доставку чи сервіс..."
+                    maxlength="800"
+                    required
+                  ></textarea>
+                </div>
+
+                <p class="form-error" id="reviewFormError" hidden></p>
+
+                <button type="submit" class="btn btn--primary btn--full" id="reviewSubmitBtn">
+                  Опублікувати відгук
+                </button>
+              </form>
+            </div>
+
+            <div class="reviews-grid" id="reviewsList" aria-live="polite">
+              <!-- Populated from /api/reviews -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Location & Contacts Section -->
+      <section class="section" id="location" aria-labelledby="locationTitle">
+        <div class="container">
+          <div class="section-header">
+            <div>
+              <span class="section-eyebrow">Як нас знайти</span>
+              <h2 class="section-title" id="locationTitle">Де нас знайти?</h2>
+            </div>
+          </div>
+
+          <div class="location-grid">
+            <div class="contact-card">
+              <div class="contact-list">
+                <div>
+                  <span class="contact-row__label">Адреса</span>
+                  <div class="contact-row__val">м. Бердичів, вул. Віталія Дульчика, 3</div>
+                </div>
+                <div>
+                  <span class="contact-row__label">Телефон для замовлень</span>
+                  <div class="contact-row__val">
+                    <a href="tel:+380686741820">+38 (068) 674-18-20</a>
+                  </div>
+                </div>
+                <div>
+                  <span class="contact-row__label">Графік роботи</span>
+                  <div class="contact-row__val">Щодня без вихідних, 11:00 – 21:00</div>
+                </div>
+                <div>
+                  <span class="contact-row__label">Доставка</span>
+                  <div class="contact-row__val">Безкоштовно від 350 грн • Мін. замовлення 150 грн</div>
+                </div>
+              </div>
+
+              <div class="social-links">
+                <a
+                  href="https://www.instagram.com/sushibar_berdichev/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="social-btn"
+                  aria-label="Instagram Sushi Bar Berdichev"
+                >
+                  Instagram
+                </a>
+                <a
+                  href="https://www.facebook.com/people/SushiBar-Berdichev/pfbid09xR7pXNbhJbmBAcQk2ex8dU2g4j6752Ssn8b4TTxFFUoaStqzCY8HdqGhHi5dMobl/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="social-btn"
+                  aria-label="Facebook Sushi Bar Berdichev"
+                >
+                  Facebook
+                </a>
+              </div>
+            </div>
+
+            <div class="map-frame">
+              <iframe
+                title="Карта розташування Sushi Bar Berdichev"
+                src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2570.225987073202!2d28.582160177142235!3d49.894560471491474!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x472cf97c3a3f0fff%3A0x9ff62754c65c21a6!2z0LLRg9C70LjRhtGPINCS0ZbRgtCw0LvRltGPINCU0YPQu9GM0YfQuNC60LAsIDMsINCR0LXRgNC00LjRh9GW0LIsINCW0LjRgtC-0LzQuNGA0YHRjNC60LAg0L7QsdC70LDRgdGC0YwsIDEzMzAw!5e0!3m2!1suk!2sua!4v1746971063887!5m2!1suk!2sua"
+                allowfullscreen=""
+                loading="lazy"
+                referrerpolicy="no-referrer-when-downgrade"
+              ></iframe>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Unified Responsive Footer -->
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div>
+            <a href="#top" class="brand" aria-label="Sushi Bar Berdichev">
+              <img
+                src="./imgs/logo.png"
+                alt="Логотип Sushi Bar Berdichev"
+                class="brand__img"
+                width="56"
+                height="32"
+                loading="lazy"
+              />
+              <span class="brand__text">
+                <span class="brand__title">SUSHI BAR</span>
+                <span class="brand__subtitle">BERDICHEV</span>
+              </span>
+            </a>
+            <p class="footer-desc">
+              Свіжа японська кухня у Бердичеві. Готуємо з любов'ю та доставляємо вчасно.
+            </p>
+          </div>
+
+          <div>
+            <h3 class="footer-col__title">Меню</h3>
+            <ul class="footer-links" id="footerMenuLinks">
+              <li><a href="?category=sets" data-category="sets">Сети</a></li>
+              <li><a href="?category=rolls" data-category="rolls">Роли</a></li>
+              <li><a href="?category=philadelfii" data-category="philadelfii">Філадельфії</a></li>
+              <li><a href="?category=hot" data-category="hot">Гарячі роли</a></li>
+              <li><a href="?category=sushi" data-category="sushi">Суші</a></li>
+              <li><a href="?category=drinks" data-category="drinks">Напої</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 class="footer-col__title">Інформація</h3>
+            <ul class="footer-links">
+              <li><a href="#delivery">Оплата та доставка</a></li>
+              <li><a href="#about">Про нас</a></li>
+              <li><a href="#reviews">Залишити відгук</a></li>
+              <li><a href="#location">Де нас знайти?</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 class="footer-col__title">Контакти</h3>
+            <ul class="footer-links">
+              <li><a href="tel:+380686741820">📞 068-674-18-20</a></li>
+              <li><a href="#location">📍 Бердичів, вул. Віталія Дульчика, 3</a></li>
+              <li><span>🕐 11:00 – 21:00 щодня</span></li>
+              <li>
+                <a
+                  href="https://www.instagram.com/sushibar_berdichev/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Instagram
+                </a>
+                &middot;
+                <a
+                  href="https://www.facebook.com/people/SushiBar-Berdichev/pfbid09xR7pXNbhJbmBAcQk2ex8dU2g4j6752Ssn8b4TTxFFUoaStqzCY8HdqGhHi5dMobl/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Facebook
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="footer-bottom">
+          <span>© 2026 SUSHI BAR Berdichev. Усі права захищено.</span>
+          <span>Мінімальне замовлення — 150 ₴ • Безкоштовна доставка від 350 ₴</span>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Shared Backdrop -->
+    <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+
+    <!-- Mobile Navigation Drawer -->
+    <aside class="mobile-drawer" id="mobileDrawer" aria-label="Мобільна навігація" aria-hidden="true">
+      <div class="drawer-header">
+        <span class="brand__title">SUSHI BAR</span>
+        <button type="button" class="close-icon-btn" id="closeMobileDrawer" aria-label="Закрити меню">
+          &times;
+        </button>
+      </div>
+      <nav class="mobile-drawer__nav">
+        <a href="#menu" data-drawer-close>Меню</a>
+        <a href="#delivery" data-drawer-close>Оплата та доставка</a>
+        <a href="#about" data-drawer-close>Про нас</a>
+        <a href="#reviews" data-drawer-close>Відгуки</a>
+        <a href="#location" data-drawer-close>Де нас знайти?</a>
+      </nav>
+      <div style="margin-top: auto; display: flex; flex-direction: column; gap: 10px">
+        <span class="status-pill" id="drawerStatusPill">Працюємо • 11:00–21:00</span>
+        <a href="tel:+380686741820" class="btn btn--primary btn--full">📞 068-674-18-20</a>
+      </div>
+    </aside>
+
+    <!-- Slide-over Cart Drawer -->
+    <aside
+      class="cart-drawer"
+      id="cartDrawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cartDrawerTitle"
+      aria-hidden="true"
+    >
+      <div class="cart-drawer__head">
+        <h2 class="cart-drawer__title" id="cartDrawerTitle">Кошик</h2>
+        <button type="button" class="close-icon-btn" id="closeCartDrawer" aria-label="Закрити кошик">
+          &times;
+        </button>
+      </div>
+      <div class="delivery-progress" id="deliveryProgress"></div>
+      <div class="cart-drawer__body" id="cartItemsList"></div>
+      <div class="cart-addons" id="cartAddons">
+        <div class="cart-addons__title">Додати до замовлення</div>
+        <div class="cart-addons__list" id="cartAddonsList"></div>
+      </div>
+      <div class="cart-drawer__foot" id="cartDrawerFooter"></div>
+    </aside>
+
+    <!-- Product Detail Modal -->
+    <div
+      class="modal"
+      id="productModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="productModalTitle"
+      aria-hidden="true"
+    >
+      <div class="modal__header">
+        <span class="badge badge--category" id="productModalCategory">Меню</span>
+        <button type="button" class="close-icon-btn" id="closeProductModal" aria-label="Закрити вікно">
+          &times;
+        </button>
+      </div>
+      <div class="modal__body" id="productModalBody"></div>
+    </div>
+
+    <!-- Checkout Modal -->
+    <div
+      class="modal modal--narrow"
+      id="checkoutModal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="checkoutModalTitle"
+      aria-hidden="true"
+    >
+      <div class="modal__header">
+        <h2 class="cart-drawer__title" id="checkoutModalTitle">Оформлення замовлення</h2>
+        <button type="button" class="close-icon-btn" id="closeCheckoutModal" aria-label="Закрити оформлення">
+          &times;
+        </button>
+      </div>
+      <div class="modal__body" id="checkoutModalBody"></div>
+    </div>
+
+    <!-- Floating Controls -->
+    <div class="floating-controls">
+      <button
+        type="button"
+        class="scroll-top-btn"
+        id="scrollTopBtn"
+        aria-label="Повернутися вгору"
+      >
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="18 15 12 9 6 15" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Mobile Sticky Cart Bar -->
+    <button type="button" class="mobile-cart-bar" id="mobileCartBar" aria-label="Відкрити кошик">
+      <span id="mobileCartCount">Кошик (0)</span>
+      <span id="mobileCartTotal">0 ₴</span>
+    </button>
+
+    <!-- Toast Container -->
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

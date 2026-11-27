@@ -1,0 +1,661 @@
+"""Admin Panel API: auth, menu CRUD & reordering, image gallery/upload, orders, reviews, export/sync."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal, Optional
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from fastapi.responses import JSONResponse
+
+from app.auth import (
+    clear_session_cookie,
+    login_rate_limiter,
+    require_admin,
+    set_session_cookie,
+    verify_credentials,
+)
+from app.config import CATEGORY_META, get_settings
+from app.database import get_db
+from app.routers.orders import STATUS_LABELS
+from app.schemas import (
+    AdminDashboardStatsOut,
+    AdminLoginIn,
+    AdminMenuItemCreateIn,
+    AdminMenuItemOut,
+    AdminMenuItemUpdateIn,
+    AdminOrderOut,
+    AdminOrderStatusUpdateIn,
+    AdminReorderIn,
+    OrderItemOut,
+    ReviewOut,
+)
+
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+SAFE_SLUG_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+
+
+def _row_to_admin_item(row) -> AdminMenuItemOut:
+    cat = row["category"]
+    label = str(CATEGORY_META.get(cat, {"label": cat})["label"])
+    return AdminMenuItemOut(
+        id=row["id"],
+        category=cat,
+        category_label=label,
+        name=row["name"],
+        description=row["description"],
+        price=row["price"],
+        image=row["image"],
+        weight=row["weight"],
+        unit=row["unit"],
+        is_new=bool(row["is_new"]),
+        on_sale=bool(row["on_sale"]),
+        is_available=bool(row["is_available"]),
+        sort_order=int(row["sort_order"]),
+    )
+
+
+def _check_login_rate(request: Request) -> None:
+    login_rate_limiter.check(request)
+
+
+# ===========================
+# AUTHENTICATION
+# ===========================
+@router.post("/login", dependencies=[Depends(_check_login_rate)])
+def admin_login(payload: AdminLoginIn, response: Response) -> dict:
+    if not verify_credentials(payload.username, payload.password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Невірний логін або пароль",
+        )
+    set_session_cookie(response, payload.username.strip())
+    return {"authenticated": True, "username": payload.username.strip()}
+
+
+@router.post("/logout")
+def admin_logout(response: Response) -> dict:
+    clear_session_cookie(response)
+    return {"authenticated": False}
+
+
+@router.get("/me")
+def admin_me(username: str = Depends(require_admin)) -> dict:
+    return {"authenticated": True, "username": username}
+
+
+# ===========================
+# DASHBOARD STATS
+# ===========================
+@router.get("/stats", response_model=AdminDashboardStatsOut)
+def admin_stats(_admin: str = Depends(require_admin)) -> AdminDashboardStatsOut:
+    with get_db() as conn:
+        menu_stats = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN is_available = 1 THEN 1 ELSE 0 END) AS available,
+                SUM(CASE WHEN is_available = 0 THEN 1 ELSE 0 END) AS hidden
+            FROM menu_items
+            """
+        ).fetchone()
+        order_stats = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_cnt,
+                COALESCE(SUM(CASE WHEN status != 'cancelled' THEN subtotal ELSE 0 END), 0) AS revenue
+            FROM orders
+            """
+        ).fetchone()
+        rev_stats = conn.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(AVG(rating), 0) AS avg_rating FROM reviews"
+        ).fetchone()
+
+    return AdminDashboardStatsOut(
+        total_menu_items=int(menu_stats["total"] or 0),
+        available_menu_items=int(menu_stats["available"] or 0),
+        hidden_menu_items=int(menu_stats["hidden"] or 0),
+        total_orders=int(order_stats["total"] or 0),
+        new_orders=int(order_stats["new_cnt"] or 0),
+        total_revenue=int(order_stats["revenue"] or 0),
+        total_reviews=int(rev_stats["cnt"] or 0),
+        average_rating=round(float(rev_stats["avg_rating"] or 0), 1),
+    )
+
+
+# ===========================
+# MENU MANAGEMENT & REORDER
+# ===========================
+@router.get("/menu")
+def admin_list_menu(
+    category: Optional[str] = Query(default=None, max_length=40),
+    search: Optional[str] = Query(default=None, max_length=100),
+    availability: Literal["all", "available", "hidden"] = Query(default="all"),
+    _admin: str = Depends(require_admin),
+) -> dict:
+    with get_db() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, category, name, description, price, image, weight, unit,
+                   is_new, on_sale, is_available, sort_order
+            FROM menu_items
+            ORDER BY sort_order ASC, id ASC
+            """
+        ).fetchall()
+
+    all_items = [_row_to_admin_item(r) for r in rows]
+
+    counts: dict[str, int] = {}
+    for it in all_items:
+        counts[it.category] = counts.get(it.category, 0) + 1
+
+    categories = [
+        {
+            "slug": slug,
+            "label": str(meta["label"]),
+            "count": counts.get(slug, 0),
+        }
+        for slug, meta in sorted(CATEGORY_META.items(), key=lambda kv: int(kv[1]["order"]))
+    ]
+
+    filtered = all_items
+    if category and category != "all":
+        filtered = [i for i in filtered if i.category == category]
+    if availability == "available":
+        filtered = [i for i in filtered if i.is_available]
+    elif availability == "hidden":
+        filtered = [i for i in filtered if not i.is_available]
+    if search and search.strip():
+        q = search.strip().casefold()
+        filtered = [
+            i
+            for i in filtered
+            if q in i.name.casefold()
+            or q in i.description.casefold()
+            or q == str(i.id)
+        ]
+
+    return {
+        "categories": categories,
+        "items": [i.model_dump() for i in filtered],
+        "total": len(filtered),
+    }
+
+
+@router.post(
+    "/menu",
+    response_model=AdminMenuItemOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def admin_create_menu_item(
+    payload: AdminMenuItemCreateIn,
+    _admin: str = Depends(require_admin),
+) -> AdminMenuItemOut:
+    with get_db() as conn:
+        next_id_row = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 AS nid FROM menu_items").fetchone()
+        new_id = int(next_id_row["nid"])
+
+        if payload.sort_order is None:
+            max_sort = conn.execute(
+                "SELECT COALESCE(MAX(sort_order), 0) + 1 AS ms FROM menu_items WHERE category = ?",
+                (payload.category,),
+            ).fetchone()["ms"]
+            sort_order = int(max_sort)
+        else:
+            sort_order = payload.sort_order
+
+        conn.execute(
+            """
+            INSERT INTO menu_items (
+                id, category, name, description, price, image, weight, unit,
+                is_new, on_sale, is_available, sort_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_id,
+                payload.category,
+                payload.name,
+                payload.description,
+                payload.price,
+                payload.image,
+                payload.weight,
+                payload.unit,
+                1 if payload.is_new else 0,
+                1 if payload.on_sale else 0,
+                1 if payload.is_available else 0,
+                sort_order,
+            ),
+        )
+        row = conn.execute("SELECT * FROM menu_items WHERE id = ?", (new_id,)).fetchone()
+    return _row_to_admin_item(row)
+
+
+@router.put("/menu/reorder")
+def admin_reorder_menu(
+    payload: AdminReorderIn,
+    _admin: str = Depends(require_admin),
+) -> dict:
+    """Persist new display positions for a list of menu item IDs."""
+    with get_db() as conn:
+        # Preserve relative order starting from min existing sort_order (or 1)
+        placeholders = ",".join("?" for _ in payload.ordered_ids)
+        rows = conn.execute(
+            f"SELECT id, sort_order FROM menu_items WHERE id IN ({placeholders})",
+            payload.ordered_ids,
+        ).fetchall()
+        found_ids = {int(r["id"]) for r in rows}
+        missing = [mid for mid in payload.ordered_ids if mid not in found_ids]
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Позиції не знайдено: {missing}",
+            )
+
+        base_order = min((int(r["sort_order"]) for r in rows), default=1)
+        if base_order <= 0:
+            base_order = 1
+
+        updates = [
+            (base_order + idx, item_id)
+            for idx, item_id in enumerate(payload.ordered_ids)
+        ]
+        conn.executemany(
+            "UPDATE menu_items SET sort_order = ? WHERE id = ?",
+            updates,
+        )
+
+    return {"updated": len(updates), "category": payload.category}
+
+
+@router.patch("/menu/{item_id}", response_model=AdminMenuItemOut)
+def admin_update_menu_item(
+    item_id: int,
+    payload: AdminMenuItemUpdateIn,
+    _admin: str = Depends(require_admin),
+) -> AdminMenuItemOut:
+    data = payload.model_dump(exclude_unset=True)
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Не передано жодного поля для оновлення",
+        )
+
+    bool_cols = {"is_new", "on_sale", "is_available"}
+    set_clauses: list[str] = []
+    values: list[object] = []
+
+    for col, val in data.items():
+        set_clauses.append(f"{col} = ?")
+        values.append((1 if val else 0) if col in bool_cols else val)
+    values.append(item_id)
+
+    with get_db() as conn:
+        existing = conn.execute("SELECT id FROM menu_items WHERE id = ?", (item_id,)).fetchone()
+        if not existing:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Страву не знайдено",
+            )
+        conn.execute(
+            f"UPDATE menu_items SET {', '.join(set_clauses)} WHERE id = ?",
+            values,
+        )
+        row = conn.execute("SELECT * FROM menu_items WHERE id = ?", (item_id,)).fetchone()
+
+    return _row_to_admin_item(row)
+
+
+@router.delete("/menu/{item_id}")
+def admin_delete_menu_item(
+    item_id: int,
+    _admin: str = Depends(require_admin),
+) -> dict:
+    with get_db() as conn:
+        cur = conn.execute("DELETE FROM menu_items WHERE id = ?", (item_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Страву не знайдено",
+            )
+    return {"deleted": True, "id": item_id}
+
+
+# ===========================
+# IMAGE GALLERY & SAFE UPLOAD
+# ===========================
+def _has_valid_image_magic(content: bytes, ext: str) -> bool:
+    if ext == ".png":
+        return content.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in {".jpg", ".jpeg"}:
+        return content.startswith(b"\xff\xd8\xff")
+    if ext == ".webp":
+        return len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    return False
+
+
+@router.get("/images")
+def admin_list_images(_admin: str = Depends(require_admin)) -> dict:
+    settings = get_settings()
+    imgs_root = settings.client_dir / "imgs"
+    items: list[dict] = []
+
+    if imgs_root.exists():
+        for file_path in sorted(imgs_root.rglob("*")):
+            if not file_path.is_file():
+                continue
+            if file_path.suffix.lower() not in ALLOWED_IMAGE_EXTS:
+                continue
+            rel = file_path.relative_to(settings.client_dir).as_posix()
+            parent_rel = file_path.parent.relative_to(imgs_root).as_posix()
+            folder = "root" if parent_rel == "." else parent_rel
+            items.append(
+                {
+                    "path": rel,
+                    "name": file_path.name,
+                    "folder": folder,
+                    "is_upload": folder == "uploads",
+                }
+            )
+
+    return {"images": items, "total": len(items)}
+
+
+@router.post("/images/upload", status_code=status.HTTP_201_CREATED)
+async def admin_upload_image(
+    file: UploadFile = File(...),
+    _admin: str = Depends(require_admin),
+) -> dict:
+    """Save a NEW uploaded image strictly into client/imgs/uploads/ without touching existing assets."""
+    original_name = file.filename or "photo.png"
+    ext = Path(original_name).suffix.lower()
+    if ext not in ALLOWED_IMAGE_EXTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Дозволені лише зображення PNG, JPG, JPEG або WEBP",
+        )
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Файл порожній",
+        )
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Максимальний розмір зображення — 10 МБ",
+        )
+    if not _has_valid_image_magic(content, ext):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Файл пошкоджений або не є дійсним зображенням",
+        )
+
+    stem = SAFE_SLUG_RE.sub("-", Path(original_name).stem).strip("-").lower()[:40] or "dish"
+    unique_name = f"{int(time.time())}-{stem}{ext}"
+
+    settings = get_settings()
+    uploads_dir = settings.client_dir / "imgs" / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    target = uploads_dir / unique_name
+    target.write_bytes(content)
+
+    rel_path = f"imgs/uploads/{unique_name}"
+    return {"path": rel_path, "name": unique_name}
+
+
+# ===========================
+# ORDERS MANAGEMENT
+# ===========================
+@router.get("/orders", response_model=list[AdminOrderOut])
+def admin_list_orders(
+    status_filter: Optional[str] = Query(default=None, alias="status", max_length=30),
+    search: Optional[str] = Query(default=None, max_length=100),
+    limit: int = Query(default=100, ge=1, le=500),
+    _admin: str = Depends(require_admin),
+) -> list[AdminOrderOut]:
+    with get_db() as conn:
+        order_rows = conn.execute(
+            """
+            SELECT * FROM orders
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+        order_ids = [int(r["id"]) for r in order_rows]
+        items_by_order: dict[int, list[OrderItemOut]] = {oid: [] for oid in order_ids}
+        if order_ids:
+            placeholders = ",".join("?" for _ in order_ids)
+            item_rows = conn.execute(
+                f"SELECT * FROM order_items WHERE order_id IN ({placeholders}) ORDER BY id ASC",
+                order_ids,
+            ).fetchall()
+            for ir in item_rows:
+                items_by_order[int(ir["order_id"])].append(
+                    OrderItemOut(
+                        menu_item_id=ir["menu_item_id"],
+                        item_name=ir["item_name"],
+                        unit_price=ir["unit_price"],
+                        quantity=ir["quantity"],
+                        line_total=ir["line_total"],
+                    )
+                )
+
+    result: list[AdminOrderOut] = []
+    q = search.strip().casefold() if search and search.strip() else ""
+
+    for r in order_rows:
+        if status_filter and status_filter != "all" and r["status"] != status_filter:
+            continue
+        if q:
+            hay = f"{r['order_number']} {r['customer_name']} {r['phone']} {r['address'] or ''}".casefold()
+            if q not in hay:
+                continue
+
+        result.append(
+            AdminOrderOut(
+                id=r["id"],
+                order_number=r["order_number"],
+                status=r["status"],
+                status_label=STATUS_LABELS.get(r["status"], r["status"]),
+                customer_name=r["customer_name"],
+                phone=r["phone"],
+                delivery_type=r["delivery_type"],
+                address=r["address"],
+                payment_method=r["payment_method"],
+                change_from=r["change_from"],
+                utensils_count=r["utensils_count"],
+                comment=r["comment"],
+                subtotal=r["subtotal"],
+                free_delivery=bool(r["free_delivery"]),
+                delivery_note=r["delivery_note"],
+                telegram_sent=bool(r["telegram_sent"]),
+                created_at=r["created_at"],
+                items=items_by_order.get(int(r["id"]), []),
+            )
+        )
+
+    return result
+
+
+@router.patch("/orders/{order_number}/status")
+def admin_update_order_status(
+    order_number: str,
+    payload: AdminOrderStatusUpdateIn,
+    _admin: str = Depends(require_admin),
+) -> dict:
+    code = order_number.strip().upper()
+    with get_db() as conn:
+        cur = conn.execute(
+            "UPDATE orders SET status = ? WHERE order_number = ?",
+            (payload.status, code),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Замовлення не знайдено",
+            )
+    return {
+        "order_number": code,
+        "status": payload.status,
+        "status_label": STATUS_LABELS.get(payload.status, payload.status),
+    }
+
+
+@router.delete("/orders/{order_number}")
+def admin_delete_order(
+    order_number: str,
+    _admin: str = Depends(require_admin),
+) -> dict:
+    code = order_number.strip().upper()
+    with get_db() as conn:
+        cur = conn.execute("DELETE FROM orders WHERE order_number = ?", (code,))
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Замовлення не знайдено",
+            )
+    return {"deleted": True, "order_number": code}
+
+
+# ===========================
+# REVIEWS MODERATION
+# ===========================
+@router.get("/reviews", response_model=list[ReviewOut])
+def admin_list_reviews(_admin: str = Depends(require_admin)) -> list[ReviewOut]:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, author_name, rating, comment, created_at FROM reviews ORDER BY id DESC"
+        ).fetchall()
+    return [
+        ReviewOut(
+            id=r["id"],
+            author_name=r["author_name"],
+            rating=r["rating"],
+            comment=r["comment"],
+            created_at=r["created_at"],
+        )
+        for r in rows
+    ]
+
+
+@router.delete("/reviews/{review_id}")
+def admin_delete_review(
+    review_id: int,
+    _admin: str = Depends(require_admin),
+) -> dict:
+    with get_db() as conn:
+        cur = conn.execute("DELETE FROM reviews WHERE id = ?", (review_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Відгук не знайдено",
+            )
+    return {"deleted": True, "id": review_id}
+
+
+# ===========================
+# SYNC TO menu.json & BACKUP
+# ===========================
+def _build_menu_json_dict(conn) -> dict[str, list[dict]]:
+    rows = conn.execute(
+        """
+        SELECT id, category, name, description, price, image, weight, unit,
+               is_new, on_sale, is_available, sort_order
+        FROM menu_items
+        ORDER BY sort_order ASC, id ASC
+        """
+    ).fetchall()
+
+    grouped: dict[str, list[dict]] = {
+        slug: []
+        for slug, _ in sorted(CATEGORY_META.items(), key=lambda kv: int(kv[1]["order"]))
+    }
+    for r in rows:
+        cat = r["category"]
+        grouped.setdefault(cat, []).append(
+            {
+                "id": int(r["id"]),
+                "name": r["name"],
+                "description": r["description"],
+                "price": int(r["price"]),
+                "image": r["image"],
+                "weight": int(r["weight"]),
+                "unit": r["unit"],
+                "isNew": bool(r["is_new"]),
+                "onSale": bool(r["on_sale"]),
+            }
+        )
+    return grouped
+
+
+@router.post("/sync-menu-json")
+def admin_sync_menu_json(_admin: str = Depends(require_admin)) -> dict:
+    """Export current SQLite menu_items back to client/menu.json."""
+    settings = get_settings()
+    with get_db() as conn:
+        grouped = _build_menu_json_dict(conn)
+
+    total = sum(len(v) for v in grouped.values())
+    settings.menu_seed_path.write_text(
+        json.dumps(grouped, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return {
+        "synced": True,
+        "total_items": total,
+        "path": str(settings.menu_seed_path.name),
+    }
+
+
+@router.get("/export")
+def admin_export_backup(_admin: str = Depends(require_admin)) -> JSONResponse:
+    """Download a full JSON backup of menu, orders, and reviews."""
+    with get_db() as conn:
+        menu_grouped = _build_menu_json_dict(conn)
+        orders = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM orders ORDER BY id DESC").fetchall()
+        ]
+        order_items = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM order_items ORDER BY id ASC").fetchall()
+        ]
+        reviews = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM reviews ORDER BY id DESC").fetchall()
+        ]
+
+    payload = {
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "menu": menu_grouped,
+        "orders": orders,
+        "order_items": order_items,
+        "reviews": reviews,
+    }
+    return JSONResponse(
+        content=payload,
+        headers={
+            "Content-Disposition": 'attachment; filename="sushibar-backup.json"'
+        },
+    )

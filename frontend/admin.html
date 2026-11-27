@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Адмін-панель — Sushi Bar Berdichev</title>
+    <link rel="icon" type="image/png" href="./imgs/logo.png" />
+    <link rel="stylesheet" href="./css/reset.css" />
+    <link rel="stylesheet" href="./css/styles.css" />
+    <link rel="stylesheet" href="./css/admin.css" />
+  </head>
+  <body class="admin-body">
+    <!-- Login Screen -->
+    <section class="admin-login-screen" id="loginScreen">
+      <div class="admin-login-card">
+        <div class="admin-login-brand">
+          <img src="./imgs/logo.png" alt="Sushi Bar Berdichev" width="64" height="36" />
+          <div>
+            <div class="brand__title">SUSHI BAR</div>
+            <div class="brand__subtitle">АДМІН-ПАНЕЛЬ</div>
+          </div>
+        </div>
+        <h1 class="admin-login-title">Вхід до панелі керування</h1>
+        <p class="admin-login-sub">
+          Керуйте меню, порядком страв, замовленнями та відгуками у базі даних.
+        </p>
+
+        <form id="loginForm" class="checkout-form" novalidate>
+          <div class="form-field">
+            <label for="loginUsername" class="form-label">Логін</label>
+            <input
+              type="text"
+              id="loginUsername"
+              name="username"
+              class="form-input"
+              autocomplete="username"
+              placeholder="admin"
+              required
+            />
+          </div>
+          <div class="form-field">
+            <label for="loginPassword" class="form-label">Пароль</label>
+            <input
+              type="password"
+              id="loginPassword"
+              name="password"
+              class="form-input"
+              autocomplete="current-password"
+              placeholder="••••••••"
+              required
+            />
+          </div>
+          <p class="form-error" id="loginError" hidden></p>
+          <button type="submit" class="btn btn--primary btn--full" id="loginSubmitBtn">
+            Увійти
+          </button>
+        </form>
+
+        <a href="/" class="admin-back-link">← Повернутися на сайт</a>
+      </div>
+    </section>
+
+    <!-- Authenticated Admin Workspace -->
+    <div class="admin-shell" id="adminShell" hidden>
+      <aside class="admin-sidebar">
+        <div class="admin-sidebar__brand">
+          <img src="./imgs/logo.png" alt="Sushi Bar" width="44" height="25" />
+          <div>
+            <div class="brand__title" style="font-size: 1rem">SUSHI BAR</div>
+            <div class="brand__subtitle" style="font-size: 0.65rem">ADMIN PANEL</div>
+          </div>
+        </div>
+
+        <nav class="admin-nav" aria-label="Розділи адмін-панелі">
+          <button type="button" class="admin-nav__btn is-active" data-tab="menu">
+            <span>🍣 Меню та позиції</span>
+            <span class="admin-nav__badge" id="navMenuCount">0</span>
+          </button>
+          <button type="button" class="admin-nav__btn" data-tab="orders">
+            <span>📦 Замовлення</span>
+            <span class="admin-nav__badge admin-nav__badge--accent" id="navNewOrdersCount">0</span>
+          </button>
+          <button type="button" class="admin-nav__btn" data-tab="reviews">
+            <span>⭐ Відгуки</span>
+            <span class="admin-nav__badge" id="navReviewsCount">0</span>
+          </button>
+          <button type="button" class="admin-nav__btn" data-tab="tools">
+            <span>💾 База та експорт</span>
+          </button>
+        </nav>
+
+        <div class="admin-sidebar__foot">
+          <div class="admin-user-pill">
+            <span>Адміністратор:</span>
+            <strong id="adminUsernameLabel">admin</strong>
+          </div>
+          <a href="/" target="_blank" rel="noopener noreferrer" class="btn btn--secondary btn--sm btn--full">
+            Відкрити сайт ↗
+          </a>
+          <button type="button" class="btn btn--ghost btn--sm btn--full" id="logoutBtn">
+            Вийти
+          </button>
+        </div>
+      </aside>
+
+      <main class="admin-main">
+        <!-- Top KPI Strip -->
+        <section class="admin-kpi-grid" aria-label="Статистика">
+          <div class="kpi-card">
+            <span class="kpi-card__label">Страв у меню</span>
+            <strong class="kpi-card__val" id="statMenuTotal">—</strong>
+            <span class="kpi-card__sub" id="statMenuSub">Активних / прихованих</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Нових замовлень</span>
+            <strong class="kpi-card__val text-accent" id="statNewOrders">—</strong>
+            <span class="kpi-card__sub" id="statOrdersTotal">Всього замовлень: —</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Загальна сума замовлень</span>
+            <strong class="kpi-card__val" id="statRevenue">—</strong>
+            <span class="kpi-card__sub">Без урахування скасованих</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">Середній рейтинг</span>
+            <strong class="kpi-card__val" style="color: var(--gold)" id="statRating">—</strong>
+            <span class="kpi-card__sub" id="statReviewsSub">Відгуків: —</span>
+          </div>
+        </section>
+
+        <!-- TAB 1: MENU MANAGEMENT -->
+        <section class="admin-panel" id="tab-menu">
+          <div class="admin-panel__head">
+            <div>
+              <h1 class="admin-panel__title">Керування меню та порядком позицій</h1>
+              <p class="admin-panel__desc">
+                Перетягуйте рядки мишею (⋮⋮) або використовуйте кнопки ↑ / ↓ всередині категорії, щоб змінити порядок відображення на сайті.
+              </p>
+            </div>
+            <button type="button" class="btn btn--primary" id="addDishBtn">
+              + Додати страву
+            </button>
+          </div>
+
+          <div class="admin-cat-pills" id="adminCatPills"></div>
+
+          <div class="admin-toolbar">
+            <div class="search-box" style="max-width: 360px">
+              <input
+                type="search"
+                id="adminMenuSearch"
+                class="search-box__input"
+                style="padding-left: 14px"
+                placeholder="Пошук за назвою, інгредієнтом або ID..."
+              />
+            </div>
+
+            <div class="admin-toolbar__right">
+              <select id="adminAvailabilityFilter" class="sort-select" aria-label="Фільтр наявності">
+                <option value="all">Усі статуси</option>
+                <option value="available">Лише активні</option>
+                <option value="hidden">Лише приховані</option>
+              </select>
+              <span class="reorder-hint" id="reorderHint"></span>
+            </div>
+          </div>
+
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th style="width: 96px">Позиція</th>
+                  <th style="width: 72px">Фото</th>
+                  <th>Страва</th>
+                  <th style="width: 130px">Категорія</th>
+                  <th style="width: 110px">Ціна / Вага</th>
+                  <th style="width: 170px">Статуси</th>
+                  <th style="width: 130px; text-align: right">Дії</th>
+                </tr>
+              </thead>
+              <tbody id="adminMenuTbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB 2: ORDERS DASHBOARD -->
+        <section class="admin-panel" id="tab-orders" hidden>
+          <div class="admin-panel__head">
+            <div>
+              <h1 class="admin-panel__title">Замовлення клієнтів</h1>
+              <p class="admin-panel__desc">
+                Оновлюйте статус замовлень — клієнти одразу бачать новий статус у перевірці замовлення на сайті.
+              </p>
+            </div>
+            <button type="button" class="btn btn--secondary btn--sm" id="refreshOrdersBtn">
+              ↻ Оновити
+            </button>
+          </div>
+
+          <div class="admin-toolbar">
+            <div class="admin-cat-pills" id="orderStatusFilters" style="margin-bottom: 0">
+              <button type="button" class="chip is-active" data-status="all">Усі</button>
+              <button type="button" class="chip" data-status="new">Нові</button>
+              <button type="button" class="chip" data-status="confirmed">Підтверджені</button>
+              <button type="button" class="chip" data-status="preparing">Готуються</button>
+              <button type="button" class="chip" data-status="delivering">Кур'єр</button>
+              <button type="button" class="chip" data-status="completed">Виконані</button>
+              <button type="button" class="chip" data-status="cancelled">Скасовані</button>
+            </div>
+            <div class="search-box" style="max-width: 280px">
+              <input
+                type="search"
+                id="adminOrdersSearch"
+                class="search-box__input"
+                style="padding-left: 14px"
+                placeholder="Номер, ім'я або телефон..."
+              />
+            </div>
+          </div>
+
+          <div class="admin-orders-list" id="adminOrdersList"></div>
+        </section>
+
+        <!-- TAB 3: REVIEWS MODERATION -->
+        <section class="admin-panel" id="tab-reviews" hidden>
+          <div class="admin-panel__head">
+            <div>
+              <h1 class="admin-panel__title">Модерація відгуків</h1>
+              <p class="admin-panel__desc">
+                Переглядайте залишені відгуки гостей та видаляйте спам за потреби.
+              </p>
+            </div>
+            <button type="button" class="btn btn--secondary btn--sm" id="refreshReviewsBtn">
+              ↻ Оновити
+            </button>
+          </div>
+          <div class="admin-reviews-list" id="adminReviewsList"></div>
+        </section>
+
+        <!-- TAB 4: DATABASE SYNC & BACKUP -->
+        <section class="admin-panel" id="tab-tools" hidden>
+          <div class="admin-panel__head">
+            <div>
+              <h1 class="admin-panel__title">Синхронізація та резервне копіювання</h1>
+              <p class="admin-panel__desc">
+                Експортуйте поточний стан бази SQLite назад у <code>frontend/menu.json</code> або завантажте повний JSON-бекап.
+              </p>
+            </div>
+          </div>
+
+          <div class="tools-grid">
+            <article class="info-card">
+              <div class="info-card__icon">🔄</div>
+              <h2 class="info-card__title">Синхронізувати з frontend/menu.json</h2>
+              <p class="info-card__text">
+                Записує всі зміни страв, цін, назв і порядку позицій із бази даних SQLite назад у файл <code>frontend/menu.json</code>.
+              </p>
+              <button type="button" class="btn btn--primary btn--sm" id="syncMenuJsonBtn" style="align-self: flex-start; margin-top: 8px">
+                Синхронізувати menu.json
+              </button>
+            </article>
+
+            <article class="info-card">
+              <div class="info-card__icon">⬇️</div>
+              <h2 class="info-card__title">Завантажити повний бекап (JSON)</h2>
+              <p class="info-card__text">
+                Завантажує архівний файл <code>sushibar-backup.json</code> з усіма стравами, замовленнями та відгуками.
+              </p>
+              <a href="/api/admin/export" class="btn btn--secondary btn--sm" style="align-self: flex-start; margin-top: 8px">
+                Завантажити бекап
+              </a>
+            </article>
+
+            <article class="info-card">
+              <div class="info-card__icon">📚</div>
+              <h2 class="info-card__title">Документація API (Swagger)</h2>
+              <p class="info-card__text">
+                Перегляд усіх ендпоінтів FastAPI, схем валідації та швидке тестування запитів.
+              </p>
+              <a href="/docs" target="_blank" rel="noopener noreferrer" class="btn btn--ghost btn--sm" style="align-self: flex-start; margin-top: 8px">
+                Відкрити /docs ↗
+              </a>
+            </article>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Backdrop -->
+    <div class="backdrop" id="adminBackdrop" aria-hidden="true"></div>
+
+    <!-- Add / Edit Dish Modal -->
+    <div class="modal" id="dishModal" role="dialog" aria-modal="true" aria-labelledby="dishModalTitle" aria-hidden="true">
+      <div class="modal__header">
+        <h2 class="cart-drawer__title" id="dishModalTitle">Додати страву</h2>
+        <button type="button" class="close-icon-btn" id="closeDishModal" aria-label="Закрити">
+          &times;
+        </button>
+      </div>
+      <div class="modal__body">
+        <form id="dishForm" class="checkout-form" novalidate>
+          <input type="hidden" id="dishId" />
+
+          <div class="checkout-row">
+            <div class="form-field">
+              <label for="dishName" class="form-label">Назва страви *</label>
+              <input type="text" id="dishName" class="form-input" maxlength="120" required />
+            </div>
+            <div class="form-field">
+              <label for="dishCategory" class="form-label">Категорія *</label>
+              <select id="dishCategory" class="form-input">
+                <option value="sets">Сети</option>
+                <option value="rolls">Роли</option>
+                <option value="philadelfii">Філадельфії</option>
+                <option value="hot">Гарячі роли</option>
+                <option value="sushi">Суші</option>
+                <option value="soupes-salades">Гаряче та салати</option>
+                <option value="drinks">Напої</option>
+                <option value="extra">Доповнення</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="dish-metrics-row">
+            <div class="form-field">
+              <label for="dishPrice" class="form-label">Ціна (₴) *</label>
+              <input type="number" id="dishPrice" class="form-input" min="1" max="50000" required />
+            </div>
+            <div class="form-field">
+              <label for="dishWeight" class="form-label">Вага / об'єм *</label>
+              <input type="number" id="dishWeight" class="form-input" min="1" max="20000" required />
+            </div>
+            <div class="form-field">
+              <label for="dishUnit" class="form-label">Одиниця</label>
+              <select id="dishUnit" class="form-input">
+                <option value="г">г</option>
+                <option value="мл">мл</option>
+                <option value="шт">шт</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="dishSortOrder" class="form-label">Позиція</label>
+              <input type="number" id="dishSortOrder" class="form-input" min="0" max="100000" placeholder="Авто" />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="dishDescription" class="form-label">Склад / опис</label>
+            <textarea id="dishDescription" class="form-textarea" maxlength="500"></textarea>
+          </div>
+
+          <!-- Image Selector + Upload -->
+          <div class="form-field">
+            <span class="form-label">Фото страви</span>
+            <div class="image-picker-bar">
+              <img id="dishImagePreview" src="imgs/placeholder.jpg" alt="Попередній перегляд" class="image-picker-preview" />
+              <div style="flex: 1; display: flex; flex-direction: column; gap: 8px">
+                <input type="text" id="dishImage" class="form-input" value="imgs/placeholder.jpg" placeholder="imgs/..." />
+                <div style="display: flex; flex-wrap: wrap; gap: 8px">
+                  <button type="button" class="btn btn--secondary btn--sm" id="toggleGalleryBtn">
+                    🖼 Обрати з галереї
+                  </button>
+                  <label class="btn btn--ghost btn--sm" style="cursor: pointer">
+                    ⬆ Завантажити нове фото
+                    <input type="file" id="uploadImageInput" accept=".png,.jpg,.jpeg,.webp" hidden />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="gallery-drawer" id="galleryDrawer" hidden>
+              <div class="gallery-drawer__head">
+                <span style="font-size: 0.82rem; color: var(--text-secondary)">
+                  Існуючі фото (оригінали не змінюються)
+                </span>
+                <input
+                  type="search"
+                  id="gallerySearch"
+                  class="form-input"
+                  style="max-width: 200px; padding: 6px 10px; font-size: 0.82rem"
+                  placeholder="Фільтр фото..."
+                />
+              </div>
+              <div class="gallery-grid" id="galleryGrid"></div>
+            </div>
+          </div>
+
+          <div class="dish-toggles-row">
+            <label class="toggle-check">
+              <input type="checkbox" id="dishIsAvailable" checked />
+              <span>В наявності (показувати на сайті)</span>
+            </label>
+            <label class="toggle-check">
+              <input type="checkbox" id="dishIsNew" />
+              <span>Позначити як «Новинка»</span>
+            </label>
+            <label class="toggle-check">
+              <input type="checkbox" id="dishOnSale" />
+              <span>Акційна позиція</span>
+            </label>
+          </div>
+
+          <p class="form-error" id="dishFormError" hidden></p>
+
+          <div style="display: flex; gap: 10px; justify-content: flex-end">
+            <button type="button" class="btn btn--ghost" id="cancelDishBtn">Скасувати</button>
+            <button type="submit" class="btn btn--primary" id="saveDishBtn">Зберегти страву</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Custom Confirm Modal -->
+    <div class="modal modal--narrow" id="confirmModal" role="dialog" aria-modal="true" aria-hidden="true">
+      <div class="modal__header">
+        <h2 class="cart-drawer__title" id="confirmModalTitle">Підтвердження</h2>
+        <button type="button" class="close-icon-btn" id="closeConfirmModal" aria-label="Закрити">&times;</button>
+      </div>
+      <div class="modal__body" style="display: flex; flex-direction: column; gap: 18px">
+        <p id="confirmModalText" style="color: var(--text-secondary)"></p>
+        <div style="display: flex; gap: 10px; justify-content: flex-end">
+          <button type="button" class="btn btn--ghost" id="confirmCancelBtn">Скасувати</button>
+          <button type="button" class="btn btn--danger" id="confirmOkBtn">Видалити</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Stack -->
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+    <script type="module" src="./js/admin.js"></script>
+  </body>
+</html>
