@@ -1,14 +1,21 @@
 /**
- * Menu rendering, category navigation, live search, ingredient tags, sorting,
- * pagination, and Product Detail modal.
+ * Menu rendering, Chef's Picks carousel, Favorites, Repeat Last Order banner,
+ * category navigation, live search, ingredient tags, sorting, and Product Detail modal.
  */
 
+import { openCartDrawer } from "./cart.js";
 import {
   addToCart,
+  deriveDishTags,
+  dismissLastOrder,
   getCartItemQuantity,
   getItemById,
+  getLastOrder,
+  isFavorite,
   store,
   subscribeCart,
+  subscribeFavorites,
+  toggleFavorite,
   updateCartQuantity,
 } from "./state.js";
 import {
@@ -20,6 +27,7 @@ import {
 } from "./ui.js";
 
 const PAGE_SIZE = 12;
+const FEATURED_PREFERRED_IDS = [10, 111, 16, 18, 79, 41, 89, 42, 26, 77];
 
 const TAG_KEYWORDS = {
   salmon: ["лосос", "сяке"],
@@ -31,6 +39,7 @@ const TAG_KEYWORDS = {
 
 const CATEGORY_TITLES = {
   new: "Новинки",
+  favorites: "Обрані страви",
   all: "Усе меню",
   sets: "Сети",
   rolls: "Роли",
@@ -42,6 +51,10 @@ const CATEGORY_TITLES = {
   extra: "Доповнення",
 };
 
+function isPlaceholderImage(path) {
+  return !path || path.endsWith("placeholder.jpg");
+}
+
 function getFilteredItems() {
   let items = [...store.allItems];
 
@@ -49,7 +62,9 @@ function getFilteredItems() {
   const hasSearchOrTag = Boolean(hasSearch || store.activeTag);
 
   if (hasSearch) {
-    // Search across the entire catalog so customers always find dishes regardless of active tab
+    // Search across the entire catalog regardless of active tab
+  } else if (store.activeCategory === "favorites") {
+    items = items.filter((item) => isFavorite(item.id));
   } else if (store.activeCategory === "new" && !hasSearchOrTag) {
     items = items.filter((item) => item.is_new);
   } else if (
@@ -67,7 +82,7 @@ function getFilteredItems() {
     });
   }
 
-  if (store.searchQuery.trim()) {
+  if (hasSearch) {
     const q = store.searchQuery.trim().toLowerCase();
     items = items.filter(
       (item) =>
@@ -87,12 +102,114 @@ function getFilteredItems() {
   return items;
 }
 
+export function renderFeaturedCarousel() {
+  const track = document.getElementById("featuredTrack");
+  const section = document.getElementById("featured");
+  if (!track) return;
+
+  const byId = new Map(store.allItems.map((i) => [i.id, i]));
+  const picks = [];
+  for (const id of FEATURED_PREFERRED_IDS) {
+    const found = byId.get(id);
+    if (found && !isPlaceholderImage(found.image)) {
+      picks.push(found);
+    }
+  }
+
+  if (picks.length < 6) {
+    for (const item of store.allItems) {
+      if (!isPlaceholderImage(item.image) && !picks.some((p) => p.id === item.id)) {
+        picks.push(item);
+        if (picks.length >= 8) break;
+      }
+    }
+  }
+
+  if (picks.length === 0) {
+    if (section) section.hidden = true;
+    return;
+  }
+  if (section) section.hidden = false;
+
+  track.innerHTML = picks
+    .map(
+      (item) => `
+      <article class="featured-card">
+        <div class="featured-card__img-wrap" data-open-id="${item.id}">
+          <img
+            src="${escapeHtml(item.image)}"
+            alt="${escapeHtml(item.name)}"
+            loading="lazy"
+            decoding="async"
+          />
+        </div>
+        <div class="featured-card__body">
+          <div class="featured-card__title" data-open-id="${item.id}">${escapeHtml(item.name)}</div>
+          <div class="featured-card__sub">${escapeHtml(item.category_label)} • ${item.weight} ${escapeHtml(item.unit || "г")}</div>
+          <div class="featured-card__foot">
+            <strong class="dish-card__price" style="font-size:1.05rem">${item.price} <span>₴</span></strong>
+            <div data-action-slot="${item.id}">
+              ${renderCardAction(item)}
+            </div>
+          </div>
+        </div>
+      </article>
+    `
+    )
+    .join("");
+}
+
+export function renderRepeatOrderBanner() {
+  const banner = document.getElementById("repeatOrderBanner");
+  const textEl = document.getElementById("repeatOrderText");
+  if (!banner || !textEl) return;
+
+  const lastOrder = getLastOrder();
+  if (!lastOrder) {
+    banner.hidden = true;
+    return;
+  }
+
+  const availableEntries = lastOrder.items
+    .map((entry) => {
+      const item = getItemById(entry.id);
+      return item ? { item, quantity: entry.quantity } : null;
+    })
+    .filter(Boolean);
+
+  if (availableEntries.length === 0) {
+    banner.hidden = true;
+    return;
+  }
+
+  const summary = availableEntries
+    .slice(0, 3)
+    .map((e) => `${e.item.name} × ${e.quantity}`)
+    .join(", ");
+  const extraCount = availableEntries.length - 3;
+
+  textEl.textContent = `Минуле замовлення: ${summary}${extraCount > 0 ? ` + ще ${extraCount}` : ""}`;
+  banner.hidden = false;
+}
+
 export function renderCategoryNav() {
   const nav = document.getElementById("categoryNav");
+  const headerFavBtn = document.getElementById("headerFavBtn");
+  const headerFavCount = document.getElementById("headerFavCount");
   if (!nav) return;
+
+  const favCount = store.favorites.size;
+  if (headerFavBtn) headerFavBtn.classList.toggle("has-favs", favCount > 0);
+  if (headerFavCount) {
+    headerFavCount.textContent = String(favCount);
+    headerFavCount.hidden = favCount === 0;
+  }
 
   const newCount = store.allItems.filter((i) => i.is_new).length;
   const tabs = [
+    ...(favCount > 0
+      ? [{ slug: "favorites", label: "♥ Обране", count: favCount }]
+      : []),
     { slug: "new", label: "Новинки", count: newCount },
     ...store.categories.map((c) => ({
       slug: c.slug,
@@ -118,6 +235,9 @@ export function renderCategoryNav() {
       `;
     })
     .join("");
+
+  const activePill = nav.querySelector(".cat-pill.is-active");
+  activePill?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
 }
 
 function renderCardAction(item) {
@@ -161,22 +281,21 @@ export function renderMenuGrid() {
   }
 
   if (items.length === 0) {
+    const emptyMsg =
+      store.activeCategory === "favorites"
+        ? "Натисніть ♥ на будь-якій страві, щоб додати її до обраного."
+        : "Спробуйте змінити пошуковий запит або скинути фільтри.";
     grid.innerHTML = `
       <li class="empty-state">
-        <div class="empty-state__title">Нічого не знайдено</div>
-        <p class="empty-state__text">
-          Спробуйте змінити пошуковий запит або скинути фільтри.
-        </p>
+        <div class="empty-state__title">${store.activeCategory === "favorites" ? "У вибраному поки порожньо" : "Нічого не знайдено"}</div>
+        <p class="empty-state__text">${emptyMsg}</p>
         <button type="button" class="btn btn--secondary btn--sm" id="resetFiltersBtn">
-          Скинути фільтри
+          Переглянути все меню
         </button>
       </li>
     `;
     if (paginationEl) paginationEl.innerHTML = "";
-    const resetBtn = document.getElementById("resetFiltersBtn");
-    if (resetBtn) {
-      resetBtn.addEventListener("click", resetFilters);
-    }
+    document.getElementById("resetFiltersBtn")?.addEventListener("click", resetFilters);
     return;
   }
 
@@ -188,9 +307,22 @@ export function renderMenuGrid() {
       const safeImg = escapeHtml(item.image);
       const safeName = escapeHtml(item.name);
       const safeDesc = escapeHtml(item.description);
+      const isPlaceholder = isPlaceholderImage(item.image);
+      const favActive = isFavorite(item.id);
+      const tags = deriveDishTags(item);
+
       return `
         <li class="dish-card" data-card-id="${item.id}">
-          <div class="dish-card__media is-loading" data-open-id="${item.id}">
+          <button
+            type="button"
+            class="fav-btn${favActive ? " is-fav" : ""}"
+            data-fav-id="${item.id}"
+            aria-label="${favActive ? "Прибрати з обраного" : "Додати в обране"}"
+            title="${favActive ? "В обраному" : "Додати в обране"}"
+          >
+            ${favActive ? "♥" : "♡"}
+          </button>
+          <div class="dish-card__media is-loading${isPlaceholder ? " dish-card__media--placeholder" : ""}" data-open-id="${item.id}">
             <img
               src="${safeImg}"
               alt="${safeName}"
@@ -200,6 +332,7 @@ export function renderMenuGrid() {
             />
             <div class="dish-card__badges">
               ${item.is_new ? '<span class="badge badge--new">Новинка</span>' : ""}
+              ${isPlaceholder ? '<span class="badge badge--subtle">Фото готується</span>' : ""}
             </div>
           </div>
           <div class="dish-card__body">
@@ -207,6 +340,16 @@ export function renderMenuGrid() {
               <h3 class="dish-card__name" data-open-id="${item.id}">${safeName}</h3>
               <span class="dish-card__weight">${item.weight} ${escapeHtml(unit)}</span>
             </div>
+            ${
+              tags.length > 0
+                ? `<div class="dish-tags">${tags
+                    .map(
+                      (t) =>
+                        `<span class="dish-tag${t.spicy ? " dish-tag--spicy" : ""}">${escapeHtml(t.label)}</span>`
+                    )
+                    .join("")}</div>`
+                : ""
+            }
             <p class="dish-card__desc" data-open-id="${item.id}">${safeDesc}</p>
             <div class="dish-card__footer">
               <div class="dish-card__price">${item.price} <span>₴</span></div>
@@ -220,7 +363,6 @@ export function renderMenuGrid() {
     })
     .join("");
 
-  // Attach image load / error handlers cleanly
   grid.querySelectorAll(".dish-card__img").forEach((img) => {
     const media = img.closest(".dish-card__media");
     const done = () => media && media.classList.remove("is-loading");
@@ -233,6 +375,7 @@ export function renderMenuGrid() {
         () => {
           if (!img.src.endsWith("imgs/placeholder.jpg")) {
             img.src = "imgs/placeholder.jpg";
+            media?.classList.add("dish-card__media--placeholder");
           }
           done();
         },
@@ -241,7 +384,6 @@ export function renderMenuGrid() {
     }
   });
 
-  // Pagination controls
   if (paginationEl) {
     const remaining = items.length - visibleItems.length;
     if (remaining > 0) {
@@ -280,9 +422,23 @@ function syncCardButtons() {
   });
 }
 
+function syncFavButtons() {
+  renderCategoryNav();
+  if (store.activeCategory === "favorites") {
+    renderMenuGrid();
+    return;
+  }
+  document.querySelectorAll("[data-fav-id]").forEach((btn) => {
+    const fav = isFavorite(btn.dataset.favId);
+    btn.classList.toggle("is-fav", fav);
+    btn.textContent = fav ? "♥" : "♡";
+  });
+}
+
 export function selectCategory(category, { pushHistory = true, scrollToMenu = false } = {}) {
   const validCategories = new Set([
     "new",
+    "favorites",
     "all",
     ...store.categories.map((c) => c.slug),
   ]);
@@ -338,19 +494,38 @@ export function openProductModal(itemId) {
   if (!body) return;
 
   if (catBadge) {
-    catBadge.textContent = item.category_label || CATEGORY_TITLES[item.category] || "Меню";
+    catBadge.textContent =
+      item.category_label || CATEGORY_TITLES[item.category] || "Меню";
   }
 
   let modalQty = 1;
   const unit = item.unit || "г";
+  const tags = deriveDishTags(item);
+  const fav = isFavorite(item.id);
 
   body.innerHTML = `
     <div class="product-modal-grid">
       <div class="product-modal__img-wrap">
+        <button
+          type="button"
+          class="fav-btn${fav ? " is-fav" : ""}"
+          id="modalFavBtn"
+          aria-label="Обране"
+        >
+          ${fav ? "♥" : "♡"}
+        </button>
         <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}" />
       </div>
       <div class="product-modal__info">
-        ${item.is_new ? '<span class="badge badge--new" style="align-self:flex-start">Новинка</span>' : ""}
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          ${item.is_new ? '<span class="badge badge--new">Новинка</span>' : ""}
+          ${tags
+            .map(
+              (t) =>
+                `<span class="dish-tag${t.spicy ? " dish-tag--spicy" : ""}">${escapeHtml(t.label)}</span>`
+            )
+            .join("")}
+        </div>
         <h2 class="product-modal__title" id="productModalTitle">${escapeHtml(item.name)}</h2>
         <div class="product-modal__meta">
           <span>Вага / об'єм: <strong>${item.weight} ${escapeHtml(unit)}</strong></span>
@@ -383,6 +558,18 @@ export function openProductModal(itemId) {
     },
     { once: true }
   );
+
+  const modalFavBtn = document.getElementById("modalFavBtn");
+  modalFavBtn?.addEventListener("click", () => {
+    const nowFav = toggleFavorite(item.id);
+    modalFavBtn.classList.toggle("is-fav", nowFav);
+    modalFavBtn.textContent = nowFav ? "♥" : "♡";
+    showToast(
+      nowFav ? `«${item.name}» додано в обране` : `Прибрано з обраного`,
+      "default",
+      1800
+    );
+  });
 
   const qtyValEl = document.getElementById("modalQtyVal");
   const totalEl = document.getElementById("modalTotalPrice");
@@ -418,16 +605,57 @@ export function openProductModal(itemId) {
   openOverlay("productModal");
 }
 
+function handleSharedCardInteractions(event) {
+  const favBtn = event.target.closest("[data-fav-id]");
+  if (favBtn) {
+    event.stopPropagation();
+    const id = Number(favBtn.dataset.favId);
+    const item = getItemById(id);
+    const nowFav = toggleFavorite(id);
+    if (item) {
+      showToast(
+        nowFav ? `♥ «${item.name}» в обраному` : `Прибрано з обраного`,
+        "default",
+        1800
+      );
+    }
+    return;
+  }
+
+  const addBtn = event.target.closest("[data-add-id]");
+  if (addBtn) {
+    const item = getItemById(addBtn.dataset.addId);
+    if (item) {
+      addToCart(item, 1);
+      showToast(`«${item.name}» додано в кошик`, "success");
+    }
+    return;
+  }
+
+  const qtyBtn = event.target.closest("[data-qty-delta]");
+  if (qtyBtn) {
+    const delta = Number(qtyBtn.dataset.qtyDelta);
+    updateCartQuantity(qtyBtn.dataset.id, delta);
+    return;
+  }
+
+  const openTrigger = event.target.closest("[data-open-id]");
+  if (openTrigger) {
+    openProductModal(openTrigger.dataset.openId);
+  }
+}
+
 export function initMenuEvents() {
   const categoryNav = document.getElementById("categoryNav");
   const menuGrid = document.getElementById("menuGrid");
+  const featuredTrack = document.getElementById("featuredTrack");
   const searchInput = document.getElementById("menuSearch");
   const clearSearchBtn = document.getElementById("clearSearchBtn");
   const sortSelect = document.getElementById("menuSort");
   const tagFilters = document.getElementById("tagFilters");
   const closeModalBtn = document.getElementById("closeProductModal");
   const heroSetsBtn = document.getElementById("heroSetsBtn");
-  const heroShowcaseCard = document.getElementById("heroShowcaseCard");
+  const headerFavBtn = document.getElementById("headerFavBtn");
 
   categoryNav?.addEventListener("click", (event) => {
     const link = event.target.closest("a[data-category]");
@@ -436,28 +664,75 @@ export function initMenuEvents() {
     selectCategory(link.dataset.category, { scrollToMenu: true });
   });
 
-  menuGrid?.addEventListener("click", (event) => {
-    const addBtn = event.target.closest("[data-add-id]");
-    if (addBtn) {
-      const item = getItemById(addBtn.dataset.addId);
+  headerFavBtn?.addEventListener("click", () => {
+    selectCategory("favorites", { scrollToMenu: true });
+  });
+
+  menuGrid?.addEventListener("click", handleSharedCardInteractions);
+  featuredTrack?.addEventListener("click", handleSharedCardInteractions);
+
+  // Featured carousel prev/next buttons + smooth wheel scrolling on horizontal bars
+  document.getElementById("featuredPrevBtn")?.addEventListener("click", () => {
+    featuredTrack?.scrollBy({ left: -320, behavior: "smooth" });
+  });
+  document.getElementById("featuredNextBtn")?.addEventListener("click", () => {
+    featuredTrack?.scrollBy({ left: 320, behavior: "smooth" });
+  });
+
+  [featuredTrack, categoryNav].forEach((scroller) => {
+    if (!scroller) return;
+    scroller.addEventListener(
+      "wheel",
+      (event) => {
+        if (scroller.scrollWidth <= scroller.clientWidth) return;
+        if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+          event.preventDefault();
+          scroller.scrollBy({ left: event.deltaY * 1.4, behavior: "smooth" });
+        }
+      },
+      { passive: false }
+    );
+  });
+
+  // Hero Bento Showcase clicks & 1-click quick add
+  document.querySelector(".hero-bento")?.addEventListener("click", (event) => {
+    const quickBtn = event.target.closest("[data-quick-add]");
+    if (quickBtn) {
+      event.stopPropagation();
+      const item = getItemById(quickBtn.dataset.quickAdd);
       if (item) {
         addToCart(item, 1);
         showToast(`«${item.name}» додано в кошик`, "success");
       }
       return;
     }
-
-    const qtyBtn = event.target.closest("[data-qty-delta]");
-    if (qtyBtn) {
-      const delta = Number(qtyBtn.dataset.qtyDelta);
-      updateCartQuantity(qtyBtn.dataset.id, delta);
-      return;
+    const card = event.target.closest("[data-hero-dish]");
+    if (card) {
+      openProductModal(card.dataset.heroDish);
     }
+  });
 
-    const openTrigger = event.target.closest("[data-open-id]");
-    if (openTrigger) {
-      openProductModal(openTrigger.dataset.openId);
+  // Repeat Last Order banner actions
+  document.getElementById("repeatOrderApplyBtn")?.addEventListener("click", () => {
+    const last = getLastOrder();
+    if (!last) return;
+    let addedCount = 0;
+    for (const entry of last.items) {
+      const item = getItemById(entry.id);
+      if (item) {
+        addToCart(item, entry.quantity);
+        addedCount += entry.quantity;
+      }
     }
+    if (addedCount > 0) {
+      showToast("Попереднє замовлення додано в кошик", "success");
+      openCartDrawer();
+    }
+  });
+
+  document.getElementById("repeatOrderDismissBtn")?.addEventListener("click", () => {
+    dismissLastOrder();
+    renderRepeatOrderBanner();
   });
 
   let searchTimer = null;
@@ -503,17 +778,6 @@ export function initMenuEvents() {
     selectCategory("sets", { scrollToMenu: true });
   });
 
-  if (heroShowcaseCard) {
-    const openFeatured = () => openProductModal(111);
-    heroShowcaseCard.addEventListener("click", openFeatured);
-    heroShowcaseCard.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openFeatured();
-      }
-    });
-  }
-
   window.addEventListener("popstate", () => {
     const params = new URLSearchParams(window.location.search);
     const cat = params.get("category") || "new";
@@ -521,4 +785,5 @@ export function initMenuEvents() {
   });
 
   subscribeCart(syncCardButtons);
+  subscribeFavorites(syncFavButtons);
 }

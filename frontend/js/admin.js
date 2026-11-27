@@ -1,13 +1,15 @@
 /**
  * Sushi Bar Berdichev — Admin Panel Frontend Application
  * Manages SQLite menu items (CRUD + drag-and-drop / arrow reordering),
- * image gallery + uploads, customer orders, reviews moderation, and menu.json sync.
+ * promo codes, analytics, printable kitchen tickets, live order polling,
+ * image gallery + uploads, reviews moderation, and menu.json sync.
  */
 
 import { escapeHtml, formatDate, formatPrice, showToast } from "./ui.js";
 
 const adminState = {
   username: "",
+  authenticated: false,
   activeTab: "menu",
   activeCategory: "sets",
   menuSearch: "",
@@ -17,10 +19,13 @@ const adminState = {
   orders: [],
   orderStatusFilter: "all",
   orderSearch: "",
+  promos: [],
   reviews: [],
   galleryImages: [],
   galleryLoaded: false,
   draggedId: null,
+  lastKnownNewOrders: null,
+  pollTimer: null,
 };
 
 const ORDER_STATUS_OPTIONS = [
@@ -31,6 +36,12 @@ const ORDER_STATUS_OPTIONS = [
   { value: "completed", label: "Виконано" },
   { value: "cancelled", label: "Скасовано" },
 ];
+
+const APPLIES_LABELS = {
+  all: "Усі замовлення",
+  pickup: "Лише самовивіз",
+  delivery: "Лише доставка",
+};
 
 async function api(path, options = {}) {
   const isFormData = options.body instanceof FormData;
@@ -73,6 +84,7 @@ async function api(path, options = {}) {
    MODALS & CONFIRMATION
    =========================== */
 const adminBackdrop = document.getElementById("adminBackdrop");
+const MODAL_IDS = ["dishModal", "promoModal", "confirmModal"];
 let activeModalId = null;
 
 function openAdminModal(id) {
@@ -87,7 +99,7 @@ function openAdminModal(id) {
 }
 
 function closeAdminModals() {
-  ["dishModal", "confirmModal"].forEach((id) => {
+  MODAL_IDS.forEach((id) => {
     const el = document.getElementById(id);
     if (el) {
       el.classList.remove("is-open");
@@ -129,19 +141,80 @@ function askConfirm(title, message, okLabel = "Видалити") {
 }
 
 /* ===========================
-   AUTH FLOW
+   SUBTLE NEW-ORDER CHIME
    =========================== */
+function playNewOrderChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.38);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.4);
+  } catch {
+    // Browser autoplay policy may block until user interacts
+  }
+}
+
+/* ===========================
+   AUTH & LIVE POLLING
+   =========================== */
+function stopPolling() {
+  if (adminState.pollTimer) {
+    window.clearInterval(adminState.pollTimer);
+    adminState.pollTimer = null;
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  adminState.pollTimer = window.setInterval(async () => {
+    if (!adminState.authenticated || document.hidden) return;
+    try {
+      const prevNew = adminState.lastKnownNewOrders;
+      const stats = await loadStats();
+      if (prevNew !== null && stats.new_orders > prevNew) {
+        playNewOrderChime();
+        showToast(
+          `🍣 Надійшло нове замовлення! (Нових: ${stats.new_orders})`,
+          "success",
+          5000
+        );
+        const badge = document.getElementById("navNewOrdersCount");
+        badge?.classList.remove("admin-nav__badge--pulse");
+        void badge?.offsetWidth;
+        badge?.classList.add("admin-nav__badge--pulse");
+        await loadOrders();
+      }
+    } catch {
+      // Ignore transient network hiccups
+    }
+  }, 20_000);
+}
+
 function showLoginScreen() {
+  adminState.authenticated = false;
+  stopPolling();
   document.getElementById("loginScreen").hidden = false;
   document.getElementById("adminShell").hidden = true;
 }
 
 function showAdminShell(username) {
   adminState.username = username;
+  adminState.authenticated = true;
   document.getElementById("loginScreen").hidden = true;
   document.getElementById("adminShell").hidden = false;
   const userEl = document.getElementById("adminUsernameLabel");
   if (userEl) userEl.textContent = username;
+  startPolling();
 }
 
 async function checkSession() {
@@ -159,19 +232,47 @@ async function checkSession() {
    =========================== */
 async function loadStats() {
   const stats = await api("/api/admin/stats");
+  adminState.lastKnownNewOrders = stats.new_orders;
+
   document.getElementById("statMenuTotal").textContent = String(stats.total_menu_items);
   document.getElementById("statMenuSub").textContent =
     `Активних: ${stats.available_menu_items} • Прихованих: ${stats.hidden_menu_items}`;
   document.getElementById("statNewOrders").textContent = String(stats.new_orders);
-  document.getElementById("statOrdersTotal").textContent = `Всього замовлень: ${stats.total_orders}`;
+  document.getElementById("statOrdersTotal").textContent =
+    `Сьогодні: ${stats.today_orders} • Всього: ${stats.total_orders}`;
   document.getElementById("statRevenue").textContent = formatPrice(stats.total_revenue);
+  document.getElementById("statRevenueToday").textContent =
+    `Сьогодні: ${formatPrice(stats.today_revenue)}`;
   document.getElementById("statRating").textContent =
     stats.total_reviews > 0 ? `${stats.average_rating.toFixed(1)} ★` : "—";
-  document.getElementById("statReviewsSub").textContent = `Відгуків: ${stats.total_reviews}`;
+  document.getElementById("statReviewsSub").textContent =
+    `Відгуків: ${stats.total_reviews} • Активних промо: ${stats.active_promos}`;
 
   document.getElementById("navMenuCount").textContent = String(stats.total_menu_items);
   document.getElementById("navNewOrdersCount").textContent = String(stats.new_orders);
+  document.getElementById("navPromosCount").textContent = String(stats.active_promos);
   document.getElementById("navReviewsCount").textContent = String(stats.total_reviews);
+
+  const topBar = document.getElementById("topDishesBar");
+  const topList = document.getElementById("topDishesList");
+  if (topBar && topList) {
+    if (stats.top_dishes && stats.top_dishes.length > 0) {
+      topBar.hidden = false;
+      topList.innerHTML = stats.top_dishes
+        .map(
+          (d, idx) => `
+          <span class="top-dish-chip">
+            #${idx + 1} <strong>${escapeHtml(d.item_name)}</strong> (${d.total_qty} шт. • ${formatPrice(d.total_revenue)})
+          </span>
+        `
+        )
+        .join("");
+    } else {
+      topBar.hidden = true;
+    }
+  }
+
+  return stats;
 }
 
 async function loadMenu() {
@@ -204,13 +305,24 @@ async function loadOrders() {
   renderOrdersList();
 }
 
+async function loadPromos() {
+  adminState.promos = await api("/api/admin/promos");
+  renderPromosList();
+}
+
 async function loadReviews() {
   adminState.reviews = await api("/api/admin/reviews");
   renderReviewsList();
 }
 
 async function loadAllAdminData() {
-  await Promise.all([loadStats(), loadMenu(), loadOrders(), loadReviews()]);
+  await Promise.all([
+    loadStats(),
+    loadMenu(),
+    loadOrders(),
+    loadPromos(),
+    loadReviews(),
+  ]);
 }
 
 /* ===========================
@@ -257,7 +369,7 @@ function renderMenuTable() {
   const reorderable = canReorderCurrently();
   if (hint) {
     hint.textContent = reorderable
-      ? "Перетягування та ↑/↓ активні"
+      ? "Перетягування та ▲/▼ активні"
       : "Оберіть конкретну категорію без пошуку, щоб змінювати порядок";
   }
 
@@ -457,8 +569,83 @@ function openDishModal(item = null) {
 }
 
 /* ===========================
-   ORDERS & REVIEWS RENDERING
+   ORDERS + PRINTABLE KITCHEN TICKET
    =========================== */
+function printKitchenTicket(order) {
+  const win = window.open("", "_blank", "width=420,height=640");
+  if (!win) {
+    showToast("Дозвольте спливаючі вікна для друку чека", "error");
+    return;
+  }
+
+  const timeLine = order.scheduled_time
+    ? `На час: ${escapeHtml(order.scheduled_time)}`
+    : "Якнайшвидше";
+  const delivLine =
+    order.delivery_type === "delivery"
+      ? `Доставка: ${escapeHtml(order.address || "")}`
+      : "Самовивіз із закладу";
+  const payLine =
+    order.payment_method === "cash"
+      ? `Готівка${order.change_from ? ` (решта з ${order.change_from} грн)` : ""}`
+      : "Карткою кур'єру";
+
+  const rowsHtml = order.items
+    .map(
+      (i) => `
+      <tr>
+        <td style="padding:4px 0">${escapeHtml(i.item_name)}</td>
+        <td style="text-align:center;padding:4px 6px">×${i.quantity}</td>
+        <td style="text-align:right;padding:4px 0">${i.line_total} ₴</td>
+      </tr>
+    `
+    )
+    .join("");
+
+  win.document.write(`<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <title>Чек ${escapeHtml(order.order_number)}</title>
+  <style>
+    body { font-family: monospace; max-width: 340px; margin: 16px auto; color: #111; font-size: 13px; line-height: 1.45; }
+    h1 { font-size: 16px; text-align: center; margin: 0 0 4px; }
+    .sub { text-align: center; font-size: 12px; margin-bottom: 10px; border-bottom: 1px dashed #333; padding-bottom: 8px; }
+    .meta div { margin-bottom: 3px; }
+    table { width: 100%; border-collapse: collapse; margin: 10px 0; border-top: 1px dashed #333; border-bottom: 1px dashed #333; }
+    .tot { display: flex; justify-content: space-between; font-weight: bold; font-size: 15px; margin-top: 6px; }
+    @media print { button { display: none; } }
+  </style>
+</head>
+<body>
+  <h1>SUSHI BAR BERDICHEV</h1>
+  <div class="sub">Замовлення <strong>${escapeHtml(order.order_number)}</strong><br/>${escapeHtml(formatDate(order.created_at))}</div>
+  <div class="meta">
+    <div><strong>Клієнт:</strong> ${escapeHtml(order.customer_name)}</div>
+    <div><strong>Тел:</strong> ${escapeHtml(order.phone)}</div>
+    <div><strong>Отримання:</strong> ${delivLine}</div>
+    <div><strong>Час:</strong> ${timeLine}</div>
+    <div><strong>Оплата:</strong> ${payLine}</div>
+    <div><strong>Приборів:</strong> ${order.utensils_count}</div>
+    ${order.comment ? `<div><strong>Коментар:</strong> ${escapeHtml(order.comment)}</div>` : ""}
+  </div>
+  <table>${rowsHtml}</table>
+  ${
+    order.discount_amount > 0
+      ? `<div style="display:flex;justify-content:space-between"><span>Промокод ${escapeHtml(order.promo_code || "")}:</span><span>−${order.discount_amount} ₴</span></div>`
+      : ""
+  }
+  <div style="display:flex;justify-content:space-between"><span>Доставка:</span><span>${escapeHtml(order.delivery_note)}</span></div>
+  <div class="tot"><span>ДО СПЛАТИ:</span><span>${order.final_total} ₴</span></div>
+  <div style="text-align:center;margin-top:16px">
+    <button onclick="window.print()" style="padding:8px 16px;cursor:pointer">Друкувати</button>
+  </div>
+  <script>window.onload = () => { window.print(); };<\/script>
+</body>
+</html>`);
+  win.document.close();
+}
+
 function renderOrdersList() {
   const container = document.getElementById("adminOrdersList");
   if (!container) return;
@@ -496,6 +683,10 @@ function renderOrdersList() {
           ? `🚚 Доставка: ${escapeHtml(order.address || "не вказано")}`
           : "🏪 Самовивіз із закладу";
 
+      const timeBadge = order.scheduled_time
+        ? `<span class="badge badge--new" style="margin-left:8px">🕐 На ${escapeHtml(order.scheduled_time)}</span>`
+        : `<span class="badge badge--category" style="margin-left:8px">⚡ Якнайшвидше</span>`;
+
       const paymentLine =
         order.payment_method === "cash"
           ? `💵 Готівка${order.change_from ? ` (решта з ${order.change_from} ₴)` : ""}`
@@ -504,12 +695,16 @@ function renderOrdersList() {
       return `
         <article class="order-card" data-order-code="${escapeHtml(order.order_number)}">
           <div class="order-card__top">
-            <div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px">
               <span class="order-card__code">${escapeHtml(order.order_number)}</span>
-              <span style="margin-left:10px;font-size:0.8rem;color:var(--text-muted)">${escapeHtml(formatDate(order.created_at))}</span>
-              ${order.telegram_sent ? '<span class="badge badge--category" style="margin-left:8px">TG ✓</span>' : ""}
+              <span style="margin-left:8px;font-size:0.8rem;color:var(--text-muted)">${escapeHtml(formatDate(order.created_at))}</span>
+              ${timeBadge}
+              ${order.telegram_sent ? '<span class="badge badge--category" style="margin-left:6px">TG ✓</span>' : ""}
             </div>
             <div style="display:flex;align-items:center;gap:8px">
+              <button type="button" class="btn btn--secondary btn--sm" data-print-order="${escapeHtml(order.order_number)}" title="Друк кухонного чека">
+                🖨 Друк чека
+              </button>
               <select class="sort-select" data-order-status="${escapeHtml(order.order_number)}" aria-label="Статус замовлення">
                 ${optionsHtml}
               </select>
@@ -529,9 +724,14 @@ function renderOrdersList() {
 
             <div class="order-card__items">
               ${itemsHtml}
+              ${
+                order.discount_amount > 0
+                  ? `<div style="display:flex;justify-content:space-between;color:var(--success);font-size:0.84rem"><span>🎟 Промокод ${escapeHtml(order.promo_code || "")}:</span><span>−${formatPrice(order.discount_amount)}</span></div>`
+                  : ""
+              }
               <div style="display:flex;justify-content:space-between;padding-top:8px;margin-top:4px;border-top:1px solid var(--border)">
                 <span style="color:var(--text-secondary)">${escapeHtml(order.delivery_note)}</span>
-                <strong style="font-size:1rem;color:var(--accent)">Разом: ${formatPrice(order.subtotal)}</strong>
+                <strong style="font-size:1rem;color:var(--accent)">До сплати: ${formatPrice(order.final_total)}</strong>
               </div>
             </div>
           </div>
@@ -541,6 +741,71 @@ function renderOrdersList() {
     .join("");
 }
 
+/* ===========================
+   PROMO CODES RENDERING
+   =========================== */
+function renderPromosList() {
+  const container = document.getElementById("adminPromosList");
+  if (!container) return;
+
+  if (adminState.promos.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state__title">Промокодів поки немає</div>
+        <p class="empty-state__text">Натисніть «+ Новий промокод», щоб створити акцію для гостей.</p>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = adminState.promos
+    .map((p) => {
+      const valLabel =
+        p.discount_type === "percent"
+          ? `−${p.discount_value}%`
+          : `−${p.discount_value} ₴`;
+      const usesLabel =
+        p.max_uses !== null
+          ? `${p.usage_count} / ${p.max_uses}`
+          : `${p.usage_count} (без ліміту)`;
+
+      return `
+        <article class="order-card">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px">
+              <span class="order-card__code" style="font-size:1.15rem">${escapeHtml(p.code)}</span>
+              <span class="badge badge--new">${valLabel}</span>
+              <span class="badge badge--category">${escapeHtml(APPLIES_LABELS[p.applies_to] || p.applies_to)}</span>
+              <span style="font-size:0.82rem;color:var(--text-secondary)">від ${p.min_order_amount} ₴ • Використано: <strong>${usesLabel}</strong></span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <button
+                type="button"
+                class="pill-toggle${p.is_active ? " is-on-available" : ""}"
+                data-toggle-promo="${p.id}"
+              >
+                ${p.is_active ? "✓ Активний" : "Вимкнений"}
+              </button>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                style="color:var(--danger)"
+                data-delete-promo="${p.id}"
+              >
+                Видалити
+              </button>
+            </div>
+          </div>
+          ${p.description ? `<p style="font-size:0.86rem;color:var(--text-secondary)">${escapeHtml(p.description)}</p>` : ""}
+        </article>
+      `;
+    })
+    .join("");
+}
+
+/* ===========================
+   REVIEWS RENDERING
+   =========================== */
 function renderReviewsList() {
   const container = document.getElementById("adminReviewsList");
   if (!container) return;
@@ -623,7 +888,7 @@ function initEvents() {
       document.querySelectorAll(".admin-nav__btn[data-tab]").forEach((b) => {
         b.classList.toggle("is-active", b === btn);
       });
-      ["menu", "orders", "reviews", "tools"].forEach((tab) => {
+      ["menu", "orders", "promos", "reviews", "tools"].forEach((tab) => {
         const panel = document.getElementById(`tab-${tab}`);
         if (panel) panel.hidden = tab !== adminState.activeTab;
       });
@@ -651,7 +916,7 @@ function initEvents() {
     loadMenu();
   });
 
-  // Menu table actions (move up/down, quick toggles, edit, delete)
+  // Menu table actions
   const tbody = document.getElementById("adminMenuTbody");
   tbody?.addEventListener("click", async (e) => {
     const moveBtn = e.target.closest("[data-move]");
@@ -708,7 +973,7 @@ function initEvents() {
     }
   });
 
-  // Drag-and-Drop reordering on tbody
+  // Drag-and-Drop reordering
   tbody?.addEventListener("dragstart", (e) => {
     if (!canReorderCurrently()) return;
     const row = e.target.closest("tr[data-item-id]");
@@ -752,22 +1017,30 @@ function initEvents() {
     tbody.querySelectorAll("tr").forEach((r) => r.classList.remove("is-dragging", "is-drag-over"));
   });
 
-  // Add Dish button & Modal controls
+  // Dish Modal & Promo Modal close controls
   document.getElementById("addDishBtn")?.addEventListener("click", () => openDishModal(null));
   document.getElementById("closeDishModal")?.addEventListener("click", closeAdminModals);
   document.getElementById("cancelDishBtn")?.addEventListener("click", closeAdminModals);
+
+  document.getElementById("addPromoBtn")?.addEventListener("click", () => {
+    document.getElementById("promoForm")?.reset();
+    document.getElementById("promoFormError").hidden = true;
+    openAdminModal("promoModal");
+  });
+  document.getElementById("closePromoModal")?.addEventListener("click", closeAdminModals);
+  document.getElementById("cancelPromoBtn")?.addEventListener("click", closeAdminModals);
+
   adminBackdrop?.addEventListener("click", closeAdminModals);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && activeModalId) closeAdminModals();
   });
 
-  // Image path input live preview
+  // Image preview & Gallery
   document.getElementById("dishImage")?.addEventListener("input", (e) => {
     const preview = document.getElementById("dishImagePreview");
     if (preview) preview.src = e.target.value.trim() || "imgs/placeholder.jpg";
   });
 
-  // Gallery picker toggle & selection
   document.getElementById("toggleGalleryBtn")?.addEventListener("click", async () => {
     const drawer = document.getElementById("galleryDrawer");
     if (!drawer) return;
@@ -790,7 +1063,6 @@ function initEvents() {
     setSelectedImage(btn.dataset.pickImg);
   });
 
-  // New image upload into client/imgs/uploads/
   document.getElementById("uploadImageInput")?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -812,7 +1084,7 @@ function initEvents() {
     }
   });
 
-  // Save dish (Create or Patch)
+  // Save dish
   document.getElementById("dishForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = document.getElementById("dishFormError");
@@ -869,7 +1141,82 @@ function initEvents() {
     }
   });
 
-  // Orders filters, status change, delete
+  // Promo Codes create, toggle, delete
+  document.getElementById("promoForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById("promoFormError");
+    const saveBtn = document.getElementById("savePromoBtn");
+    errEl.hidden = true;
+
+    const maxRaw = document.getElementById("promoMaxUses").value.trim();
+    const payload = {
+      code: document.getElementById("promoCodeInput").value.trim().toUpperCase(),
+      description: document.getElementById("promoDescription").value.trim(),
+      discount_type: document.getElementById("promoDiscountType").value,
+      discount_value: parseInt(document.getElementById("promoDiscountVal").value, 10),
+      min_order_amount: parseInt(document.getElementById("promoMinOrder").value || "0", 10),
+      applies_to: document.getElementById("promoAppliesTo").value,
+      max_uses: maxRaw ? parseInt(maxRaw, 10) : null,
+      is_active: true,
+    };
+
+    saveBtn.disabled = true;
+    try {
+      await api("/api/admin/promos", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      closeAdminModals();
+      showToast(`Промокод ${payload.code} створено`, "success");
+      await Promise.all([loadPromos(), loadStats()]);
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("adminPromosList")?.addEventListener("click", async (e) => {
+    const toggleBtn = e.target.closest("[data-toggle-promo]");
+    if (toggleBtn) {
+      const id = Number(toggleBtn.dataset.togglePromo);
+      const promo = adminState.promos.find((p) => p.id === id);
+      if (!promo) return;
+      try {
+        await api(`/api/admin/promos/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ is_active: !promo.is_active }),
+        });
+        showToast("Статус промокоду оновлено", "success");
+        await Promise.all([loadPromos(), loadStats()]);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest("[data-delete-promo]");
+    if (delBtn) {
+      const id = Number(delBtn.dataset.deletePromo);
+      const promo = adminState.promos.find((p) => p.id === id);
+      if (!promo) return;
+      const ok = await askConfirm(
+        "Видалити промокод?",
+        `Видалити промокод «${promo.code}» назавжди?`
+      );
+      if (!ok) return;
+      try {
+        await api(`/api/admin/promos/${id}`, { method: "DELETE" });
+        showToast("Промокод видалено", "success");
+        await Promise.all([loadPromos(), loadStats()]);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+  });
+
+  // Orders filters, print, status change, delete
   document.getElementById("orderStatusFilters")?.addEventListener("click", (e) => {
     const chip = e.target.closest(".chip[data-status]");
     if (!chip) return;
@@ -909,6 +1256,15 @@ function initEvents() {
   });
 
   document.getElementById("adminOrdersList")?.addEventListener("click", async (e) => {
+    const printBtn = e.target.closest("[data-print-order]");
+    if (printBtn) {
+      const order = adminState.orders.find(
+        (o) => o.order_number === printBtn.dataset.printOrder
+      );
+      if (order) printKitchenTicket(order);
+      return;
+    }
+
     const delBtn = e.target.closest("[data-delete-order]");
     if (!delBtn) return;
     const code = delBtn.dataset.deleteOrder;
@@ -949,7 +1305,7 @@ function initEvents() {
     }
   });
 
-  // Sync to client/menu.json
+  // Sync to frontend/menu.json
   document.getElementById("syncMenuJsonBtn")?.addEventListener("click", async () => {
     try {
       const res = await api("/api/admin/sync-menu-json", { method: "POST" });

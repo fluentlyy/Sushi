@@ -26,6 +26,8 @@ class SecurityAndCacheMiddleware(BaseHTTPMiddleware):
             response.headers["Cache-Control"] = "public, max-age=604800"
         elif path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+        if path.startswith("/api/admin"):
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
         return response
 
 

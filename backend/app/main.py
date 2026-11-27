@@ -30,10 +30,14 @@ async def lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
 
+    is_prod = settings.environment == "production"
     application = FastAPI(
         title="Sushi Bar Berdichev API",
-        version="2.0.0",
+        version="2.1.0",
         description="Production REST API & storefront server for Sushi Bar Berdichev.",
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
         lifespan=lifespan,
     )
 
@@ -79,9 +83,15 @@ def create_app() -> FastAPI:
         def serve_menu_json():
             return FileResponse(str(client_dir / "menu.json"))
 
-        @application.get("/admin", include_in_schema=False)
+        @application.get(settings.admin_path, include_in_schema=False)
         def serve_admin():
-            return FileResponse(str(client_dir / "admin.html"))
+            return FileResponse(
+                str(client_dir / "admin.html"),
+                headers={
+                    "X-Robots-Tag": "noindex, nofollow",
+                    "Cache-Control": "no-store",
+                },
+            )
 
         @application.get("/", include_in_schema=False)
         def serve_index():

@@ -15,15 +15,18 @@ def admin_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
     monkeypatch.setenv("TELEGRAM_ENABLED", "false")
     monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("ADMIN_PATH", "/admin")
     monkeypatch.setenv("ADMIN_USERNAME", "testadmin")
     monkeypatch.setenv("ADMIN_PASSWORD", "test-secret-123")
+    monkeypatch.setenv("ADMIN_PASSWORD_HASH", "")
     monkeypatch.setenv("ADMIN_SECRET_KEY", "unit-test-hmac-secret-key-999999")
 
-    from app.auth import login_rate_limiter
+    from app.auth import login_lockout, login_rate_limiter
     from app.database import init_db
     from app.main import create_app
     from app.middleware import order_rate_limiter, review_rate_limiter
 
+    login_lockout.reset()
     login_rate_limiter.reset()
     order_rate_limiter.reset()
     review_rate_limiter.reset()
@@ -199,3 +202,149 @@ def test_admin_orders_reviews_images_and_export(admin_client: TestClient):
     exp = admin_client.get("/api/admin/export")
     assert exp.status_code == 200
     assert "menu" in exp.json()
+    assert "promo_codes" in exp.json()
+
+
+def test_admin_promos_crud_and_top_dishes_analytics(admin_client: TestClient):
+    _login(admin_client)
+
+    # Starter promos seeded
+    promos = admin_client.get("/api/admin/promos").json()
+    codes = {p["code"] for p in promos}
+    assert "PICKUP5" in codes
+    assert "SUSHI10" in codes
+
+    # Create a single-use fixed promo
+    created = admin_client.post(
+        "/api/admin/promos",
+        json={
+            "code": "ONCE50",
+            "description": "Одноразова знижка 50 грн",
+            "discount_type": "fixed",
+            "discount_value": 50,
+            "min_order_amount": 300,
+            "applies_to": "all",
+            "max_uses": 1,
+            "is_active": True,
+        },
+    )
+    assert created.status_code == 201
+    promo_id = created.json()["id"]
+
+    # Place one order using ONCE50 -> succeeds, second order -> rejected (max_uses=1)
+    with patch(
+        "app.routers.orders.send_order_notification", new=AsyncMock(return_value=False)
+    ):
+        o1 = admin_client.post(
+            "/api/orders",
+            json={
+                "customer_name": "Тарас",
+                "phone": "068-777-88-99",
+                "delivery_type": "pickup",
+                "promo_code": "ONCE50",
+                "payment_method": "cash",
+                "items": [{"id": 8, "quantity": 1}],
+            },
+        )
+        assert o1.status_code == 201
+        assert o1.json()["final_total"] == 300
+
+        o2 = admin_client.post(
+            "/api/orders",
+            json={
+                "customer_name": "Тарас",
+                "phone": "068-777-88-99",
+                "delivery_type": "pickup",
+                "promo_code": "ONCE50",
+                "payment_method": "cash",
+                "items": [{"id": 8, "quantity": 1}],
+            },
+        )
+        assert o2.status_code == 400
+
+    # Analytics reflects top dish & revenue
+    stats = admin_client.get("/api/admin/stats").json()
+    assert stats["today_orders"] == 1
+    assert stats["today_revenue"] == 300
+    assert len(stats["top_dishes"]) == 1
+    assert stats["top_dishes"][0]["menu_item_id"] == 8
+
+    # Toggle & delete promo
+    toggled = admin_client.patch(
+        f"/api/admin/promos/{promo_id}",
+        json={"is_active": False},
+    )
+    assert toggled.status_code == 200
+    assert toggled.json()["is_active"] is False
+    assert admin_client.delete(f"/api/admin/promos/{promo_id}").status_code == 200
+
+
+def test_admin_security_pack_hash_secret_path_lockout_and_alerts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app.auth import hash_password, login_lockout, login_rate_limiter
+    from app.database import init_db
+    from app.main import create_app
+
+    db_file = tmp_path / "test_sec.db"
+    hashed = hash_password("UltraStrongSushi#2026!")
+
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("TELEGRAM_ENABLED", "false")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("ADMIN_PATH", "/staff-sb-secret99")
+    monkeypatch.setenv("ADMIN_USERNAME", "chef_owner")
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    monkeypatch.setenv("ADMIN_PASSWORD_HASH", hashed)
+    monkeypatch.setenv("ADMIN_SECRET_KEY", "a" * 64)
+
+    login_lockout.reset()
+    login_rate_limiter.reset()
+    init_db(db_file, seed_menu=True)
+
+    with TestClient(create_app()) as client:
+        # Default /admin and /docs hidden in production with custom ADMIN_PATH
+        assert client.get("/admin").status_code == 404
+        assert client.get("/docs").status_code == 404
+
+        # Secret path serves Admin Panel with noindex header
+        secret_page = client.get("/staff-sb-secret99")
+        assert secret_page.status_code == 200
+        assert "noindex" in secret_page.headers.get("x-robots-tag", "")
+
+        # 5 failed logins trigger Telegram warning (at 3+) and 15-min lockout (429) on 5th
+        with patch(
+            "app.routers.admin.send_security_alert", new=AsyncMock(return_value=True)
+        ) as mock_alert:
+            for attempt in range(4):
+                r = client.post(
+                    "/api/admin/login",
+                    json={"username": "chef_owner", "password": "wrong"},
+                )
+                assert r.status_code == 401
+            # 5th failed attempt locks IP -> 429
+            r5 = client.post(
+                "/api/admin/login",
+                json={"username": "chef_owner", "password": "wrong"},
+            )
+            assert r5.status_code == 429
+            assert mock_alert.await_count >= 3
+
+            # Even correct password blocked while locked
+            r6 = client.post(
+                "/api/admin/login",
+                json={"username": "chef_owner", "password": "UltraStrongSushi#2026!"},
+            )
+            assert r6.status_code == 429
+
+        # After lockout reset, valid PBKDF2 password logs in and triggers login alert
+        login_lockout.reset()
+        with patch(
+            "app.routers.admin.send_security_alert", new=AsyncMock(return_value=True)
+        ) as mock_ok_alert:
+            ok = client.post(
+                "/api/admin/login",
+                json={"username": "chef_owner", "password": "UltraStrongSushi#2026!"},
+            )
+            assert ok.status_code == 200
+            mock_ok_alert.assert_awaited_once()

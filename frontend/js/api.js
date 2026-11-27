@@ -66,6 +66,17 @@ export async function fetchMenu(params = {}) {
   return request(`/api/menu${qs ? `?${qs}` : ""}`, { method: "GET" });
 }
 
+export async function validatePromoCode(code, subtotal, deliveryType = "delivery") {
+  return request("/api/promos/validate", {
+    method: "POST",
+    body: JSON.stringify({
+      code: code.trim().toUpperCase(),
+      subtotal: Number(subtotal || 0),
+      delivery_type: deliveryType,
+    }),
+  });
+}
+
 export async function submitOrder(payload) {
   return request("/api/orders", {
     method: "POST",

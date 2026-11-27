@@ -1,7 +1,9 @@
 /**
- * Slide-over Cart Drawer, free-delivery progress bar, extra add-ons, and cart badges.
+ * Slide-over Cart Drawer: free-delivery progress bar, smart drink + sauce cross-sell,
+ * live promo code preview, and bouncing cart badge feedback.
  */
 
+import { validatePromoCode } from "./api.js";
 import {
   FREE_DELIVERY_THRESHOLD,
   MIN_ORDER_AMOUNT,
@@ -9,6 +11,7 @@ import {
   getCartStats,
   getItemById,
   removeFromCart,
+  setAppliedPromo,
   store,
   subscribeCart,
   updateCartQuantity,
@@ -22,6 +25,7 @@ import {
 } from "./ui.js";
 
 let openCheckoutCallback = null;
+let previousItemCount = store.cart.reduce((s, i) => s + i.quantity, 0);
 
 export function openCartDrawer() {
   renderCartDrawer();
@@ -29,7 +33,8 @@ export function openCartDrawer() {
 }
 
 function renderCartBadges() {
-  const { count, subtotal } = getCartStats();
+  const { count, finalTotal } = getCartStats();
+  const headerBtn = document.getElementById("headerCartBtn");
   const badge = document.getElementById("headerCartBadge");
   const headerTotal = document.getElementById("headerCartTotal");
   const mobileBar = document.getElementById("mobileCartBar");
@@ -38,29 +43,66 @@ function renderCartBadges() {
 
   if (badge) badge.textContent = String(count);
   if (headerTotal) {
-    headerTotal.textContent = count > 0 ? formatPrice(subtotal) : "Кошик";
+    headerTotal.textContent = count > 0 ? formatPrice(finalTotal) : "Кошик";
   }
+
+  if (count > previousItemCount && headerBtn) {
+    headerBtn.classList.remove("is-bouncing");
+    void headerBtn.offsetWidth;
+    headerBtn.classList.add("is-bouncing");
+  }
+  previousItemCount = count;
 
   if (mobileBar) {
     const isMobile = window.innerWidth <= 768;
     mobileBar.classList.toggle("is-visible", isMobile && count > 0);
   }
   if (mobileCount) mobileCount.textContent = `Кошик (${count})`;
-  if (mobileTotal) mobileTotal.textContent = formatPrice(subtotal);
+  if (mobileTotal) mobileTotal.textContent = formatPrice(finalTotal);
+}
+
+function getCrossSellSuggestions() {
+  const inCartIds = new Set(store.cart.map((c) => c.id));
+  const hasDrinkInCart = store.cart.some((c) => c.category === "drinks");
+
+  const suggestions = [];
+  if (!hasDrinkInCart && store.drinkItems.length > 0) {
+    // Suggest up to 2 cold drinks first when cart has only food
+    for (const d of store.drinkItems) {
+      if (!inCartIds.has(d.id)) {
+        suggestions.push({ item: d, prefix: "🥤" });
+        if (suggestions.length >= 2) break;
+      }
+    }
+  }
+  for (const extra of store.extraItems) {
+    suggestions.push({ item: extra, prefix: "+" });
+  }
+  return {
+    title: !hasDrinkInCart ? "Додайте прохолодний напій або соуси" : "Додати до замовлення",
+    suggestions: suggestions.slice(0, 5),
+  };
 }
 
 export function renderCartDrawer() {
   const progressEl = document.getElementById("deliveryProgress");
   const listEl = document.getElementById("cartItemsList");
   const addonsWrap = document.getElementById("cartAddons");
+  const addonsTitle = document.getElementById("cartAddonsTitle");
   const addonsList = document.getElementById("cartAddonsList");
   const footerEl = document.getElementById("cartDrawerFooter");
 
   if (!listEl || !footerEl) return;
 
-  const { count, subtotal, freeDelivery, remainingForFree } = getCartStats();
+  const {
+    count,
+    subtotal,
+    discountAmount,
+    finalTotal,
+    freeDelivery,
+    remainingForFree,
+  } = getCartStats();
 
-  // Free delivery progress bar
   if (progressEl) {
     if (count === 0) {
       progressEl.classList.remove("is-free");
@@ -76,7 +118,7 @@ export function renderCartDrawer() {
         </div>
       `;
     } else {
-      const pct = Math.min(100, Math.round((subtotal / FREE_DELIVERY_THRESHOLD) * 100));
+      const pct = Math.min(100, Math.round((finalTotal / FREE_DELIVERY_THRESHOLD) * 100));
       progressEl.classList.remove("is-free");
       progressEl.innerHTML = `
         <span>До безкоштовної доставки залишилось <strong>${formatPrice(remainingForFree)}</strong></span>
@@ -92,7 +134,7 @@ export function renderCartDrawer() {
       <div class="empty-state" style="margin: auto 0">
         <div class="empty-state__title">Ваш кошик порожній</div>
         <p class="empty-state__text">
-          Оберіть улюблені роли, сети чи супи з нашого меню.
+          Оберіть улюблені роли, сети чи напої з нашого меню.
         </p>
         <button type="button" class="btn btn--primary btn--sm" id="emptyCartBrowseBtn">
           Перейти до меню
@@ -138,15 +180,16 @@ export function renderCartDrawer() {
     )
     .join("");
 
-  // Quick extras strip
   if (addonsWrap && addonsList) {
-    if (store.extraItems.length > 0) {
+    const { title, suggestions } = getCrossSellSuggestions();
+    if (suggestions.length > 0) {
       addonsWrap.hidden = false;
-      addonsList.innerHTML = store.extraItems
+      if (addonsTitle) addonsTitle.textContent = title;
+      addonsList.innerHTML = suggestions
         .map(
-          (extra) => `
-          <button type="button" class="addon-chip" data-addon-id="${extra.id}">
-            + ${escapeHtml(extra.name)} (${extra.price} ₴)
+          ({ item, prefix }) => `
+          <button type="button" class="addon-chip" data-addon-id="${item.id}">
+            ${prefix} ${escapeHtml(item.name)} (${item.price} ₴)
           </button>
         `
         )
@@ -156,19 +199,53 @@ export function renderCartDrawer() {
     }
   }
 
+  const promoBlock = store.appliedPromo
+    ? `
+      <div class="promo-applied-pill">
+        <span>🎟 ${escapeHtml(store.appliedPromo.code)} (−${formatPrice(discountAmount)})</span>
+        <button type="button" class="close-icon-btn" id="removeCartPromoBtn" style="width:22px;height:22px;font-size:1rem" aria-label="Скасувати промокод">&times;</button>
+      </div>
+    `
+    : `
+      <div class="promo-inline">
+        <input
+          type="text"
+          id="cartPromoInput"
+          class="form-input"
+          style="padding:8px 11px;font-size:0.82rem"
+          placeholder="Промокод (напр. SUSHI10)"
+          maxlength="24"
+        />
+        <button type="button" class="btn btn--secondary btn--sm" id="applyCartPromoBtn">
+          Застосувати
+        </button>
+      </div>
+    `;
+
   const belowMin = subtotal < MIN_ORDER_AMOUNT;
   footerEl.innerHTML = `
+    ${promoBlock}
     <div class="cart-summary-row">
       <span>Товарів (${count}):</span>
       <span>${formatPrice(subtotal)}</span>
     </div>
+    ${
+      discountAmount > 0
+        ? `
+      <div class="cart-summary-row cart-summary-row--discount">
+        <span>Знижка (${escapeHtml(store.appliedPromo?.code || "")}):</span>
+        <span>−${formatPrice(discountAmount)}</span>
+      </div>
+    `
+        : ""
+    }
     <div class="cart-summary-row">
       <span>Доставка:</span>
       <span>${freeDelivery ? '<strong style="color:var(--success)">Безкоштовно</strong>' : "За тарифом таксі"}</span>
     </div>
     <div class="cart-summary-row cart-summary-row--total">
-      <span>Разом:</span>
-      <span>${formatPrice(subtotal)}</span>
+      <span>До сплати:</span>
+      <span>${formatPrice(finalTotal)}</span>
     </div>
     ${
       belowMin
@@ -182,6 +259,28 @@ export function renderCartDrawer() {
       Продовжити перегляд
     </button>
   `;
+
+  document.getElementById("applyCartPromoBtn")?.addEventListener("click", async () => {
+    const code = document.getElementById("cartPromoInput")?.value.trim() || "";
+    if (!code) return;
+    try {
+      const res = await validatePromoCode(code, subtotal, "delivery");
+      setAppliedPromo({
+        code: res.code,
+        description: res.description,
+        discount_type: res.discount_type,
+        discount_value: res.discount_value,
+      });
+      showToast(res.message, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  document.getElementById("removeCartPromoBtn")?.addEventListener("click", () => {
+    setAppliedPromo(null);
+    showToast("Промокод скасовано");
+  });
 
   document.getElementById("proceedCheckoutBtn")?.addEventListener("click", () => {
     if (openCheckoutCallback) openCheckoutCallback();
@@ -229,6 +328,10 @@ export function initCart({ onOpenCheckout }) {
   window.addEventListener("resize", renderCartBadges);
 
   subscribeCart(() => {
+    // Auto-clear promo if subtotal falls below minimum or cart empties
+    if (store.cart.length === 0 && store.appliedPromo) {
+      store.appliedPromo = null;
+    }
     renderCartBadges();
     const drawer = document.getElementById("cartDrawer");
     if (drawer?.classList.contains("is-open")) {

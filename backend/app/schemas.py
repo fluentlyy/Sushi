@@ -7,6 +7,8 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 PHONE_DIGITS_RE = re.compile(r"\D+")
+TIME_SLOT_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+PROMO_CODE_RE = re.compile(r"^[A-Z0-9_-]{3,24}$")
 
 
 def normalize_ua_phone(raw_phone: str) -> str:
@@ -60,9 +62,11 @@ class OrderCreateIn(BaseModel):
     phone: str = Field(..., min_length=9, max_length=25)
     delivery_type: Literal["delivery", "pickup"] = "delivery"
     address: Optional[str] = Field(default=None, max_length=250)
+    scheduled_time: Optional[str] = Field(default=None, max_length=20)
     payment_method: Literal["cash", "card_courier"] = "cash"
     change_from: Optional[int] = Field(default=None, ge=1, le=100000)
     utensils_count: int = Field(default=1, ge=0, le=20)
+    promo_code: Optional[str] = Field(default=None, max_length=24)
     comment: Optional[str] = Field(default=None, max_length=400)
     items: list[OrderItemIn] = Field(..., min_length=1, max_length=50)
 
@@ -85,6 +89,30 @@ class OrderCreateIn(BaseModel):
         if v is None:
             return None
         cleaned = " ".join(v.strip().split())
+        return cleaned or None
+
+    @field_validator("scheduled_time")
+    @classmethod
+    def validate_scheduled_time(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned or cleaned.lower() == "asap":
+            return None
+        match = TIME_SLOT_RE.match(cleaned)
+        if not match:
+            raise ValueError("Вкажіть час у форматі ГГ:ХХ (наприклад, 18:30)")
+        hour, minute = int(match.group(1)), int(match.group(2))
+        if hour < 11 or hour > 21 or (hour == 21 and minute > 0):
+            raise ValueError("Час замовлення має бути в межах графіку роботи (11:00–21:00)")
+        return cleaned
+
+    @field_validator("promo_code")
+    @classmethod
+    def clean_promo_code(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip().upper()
         return cleaned or None
 
     @model_validator(mode="after")
@@ -115,11 +143,15 @@ class OrderResponse(BaseModel):
     phone: str
     delivery_type: str
     address: Optional[str]
+    scheduled_time: Optional[str] = None
     payment_method: str
     change_from: Optional[int]
     utensils_count: int
     comment: Optional[str]
     subtotal: int
+    promo_code: Optional[str] = None
+    discount_amount: int = 0
+    final_total: int
     free_delivery: bool
     delivery_note: str
     telegram_notified: bool
@@ -132,11 +164,32 @@ class OrderStatusResponse(BaseModel):
     status: str
     status_label: str
     delivery_type: str
+    scheduled_time: Optional[str] = None
     subtotal: int
+    promo_code: Optional[str] = None
+    discount_amount: int = 0
+    final_total: int
     free_delivery: bool
     delivery_note: str
     created_at: str
     items: list[OrderItemOut]
+
+
+class PromoValidateIn(BaseModel):
+    code: str = Field(..., min_length=2, max_length=24)
+    subtotal: int = Field(..., ge=0, le=500000)
+    delivery_type: Literal["delivery", "pickup"] = "delivery"
+
+
+class PromoValidateOut(BaseModel):
+    valid: bool = True
+    code: str
+    description: str
+    discount_type: Literal["percent", "fixed"]
+    discount_value: int
+    discount_amount: int
+    final_total: int
+    message: str
 
 
 class LegacyCartItem(BaseModel):
@@ -312,16 +365,76 @@ class AdminOrderOut(BaseModel):
     phone: str
     delivery_type: str
     address: Optional[str]
+    scheduled_time: Optional[str] = None
     payment_method: str
     change_from: Optional[int]
     utensils_count: int
     comment: Optional[str]
     subtotal: int
+    promo_code: Optional[str] = None
+    discount_amount: int = 0
+    final_total: int
     free_delivery: bool
     delivery_note: str
     telegram_sent: bool
     created_at: str
     items: list[OrderItemOut]
+
+
+class AdminPromoOut(BaseModel):
+    id: int
+    code: str
+    description: str
+    discount_type: Literal["percent", "fixed"]
+    discount_value: int
+    min_order_amount: int
+    applies_to: Literal["all", "delivery", "pickup"]
+    max_uses: Optional[int] = None
+    usage_count: int
+    is_active: bool
+    created_at: str
+
+
+class AdminPromoCreateIn(BaseModel):
+    code: str = Field(..., min_length=3, max_length=24)
+    description: str = Field(default="", max_length=160)
+    discount_type: Literal["percent", "fixed"] = "percent"
+    discount_value: int = Field(..., ge=1, le=10000)
+    min_order_amount: int = Field(default=150, ge=0, le=100000)
+    applies_to: Literal["all", "delivery", "pickup"] = "all"
+    max_uses: Optional[int] = Field(default=None, ge=1, le=1000000)
+    is_active: bool = True
+
+    @field_validator("code")
+    @classmethod
+    def validate_code(cls, v: str) -> str:
+        code = v.strip().upper()
+        if not PROMO_CODE_RE.match(code):
+            raise ValueError("Код має містити 3–24 латинські літери, цифри, '-' або '_'")
+        return code
+
+    @model_validator(mode="after")
+    def validate_discount_bounds(self) -> "AdminPromoCreateIn":
+        if self.discount_type == "percent" and self.discount_value > 90:
+            raise ValueError("Відсоткова знижка не може перевищувати 90%")
+        return self
+
+
+class AdminPromoUpdateIn(BaseModel):
+    description: Optional[str] = Field(default=None, max_length=160)
+    discount_type: Optional[Literal["percent", "fixed"]] = None
+    discount_value: Optional[int] = Field(default=None, ge=1, le=10000)
+    min_order_amount: Optional[int] = Field(default=None, ge=0, le=100000)
+    applies_to: Optional[Literal["all", "delivery", "pickup"]] = None
+    max_uses: Optional[int] = Field(default=None, ge=1, le=1000000)
+    is_active: Optional[bool] = None
+
+
+class TopDishStat(BaseModel):
+    menu_item_id: int
+    item_name: str
+    total_qty: int
+    total_revenue: int
 
 
 class AdminDashboardStatsOut(BaseModel):
@@ -330,6 +443,10 @@ class AdminDashboardStatsOut(BaseModel):
     hidden_menu_items: int
     total_orders: int
     new_orders: int
+    today_orders: int = 0
     total_revenue: int
+    today_revenue: int = 0
+    active_promos: int = 0
     total_reviews: int
     average_rating: float
+    top_dishes: list[TopDishStat] = Field(default_factory=list)

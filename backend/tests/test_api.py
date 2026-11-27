@@ -205,13 +205,17 @@ def test_telegram_html_escaping():
         phone="+380686741820",
         delivery_type="delivery",
         address="вул. Тестова <1>",
+        scheduled_time="18:30",
         payment_method="cash",
         change_from=500,
         utensils_count=2,
         comment="Соус & <палички>",
         subtotal=350,
-        free_delivery=True,
-        delivery_note="Безкоштовно",
+        promo_code="SUSHI10",
+        discount_amount=35,
+        final_total=315,
+        free_delivery=False,
+        delivery_note="За тарифом таксі",
         telegram_notified=False,
         created_at="2026-11-26T12:00:00+00:00",
         items=[
@@ -228,7 +232,63 @@ def test_telegram_html_escaping():
     assert "&lt;test&gt; &amp; _*" in msg
     assert "&lt;палички&gt;" in msg
     assert "<script>" not in msg
+    assert "На 18:30" in msg
+    assert "Промокод SUSHI10" in msg
     assert "Сет Бінго × 1 — 350 грн" in msg
+
+
+def test_promos_and_scheduled_time_orders(client: TestClient):
+    # PICKUP5 is rejected for delivery, accepted for pickup
+    bad_delivery = client.post(
+        "/api/promos/validate",
+        json={"code": "pickup5", "subtotal": 400, "delivery_type": "delivery"},
+    )
+    assert bad_delivery.status_code == 400
+
+    ok_pickup = client.post(
+        "/api/promos/validate",
+        json={"code": "pickup5", "subtotal": 400, "delivery_type": "pickup"},
+    )
+    assert ok_pickup.status_code == 200
+    assert ok_pickup.json()["discount_amount"] == 20
+    assert ok_pickup.json()["final_total"] == 380
+
+    # Out-of-hours scheduled_time rejected
+    bad_time = client.post(
+        "/api/orders",
+        json={
+            "customer_name": "Ірина",
+            "phone": "068-111-22-33",
+            "delivery_type": "pickup",
+            "scheduled_time": "23:30",
+            "payment_method": "cash",
+            "items": [{"id": 8, "quantity": 1}],
+        },
+    )
+    assert bad_time.status_code == 422
+
+    # Valid pickup order with PICKUP5 + scheduled_time 18:30
+    with patch(
+        "app.routers.orders.send_order_notification", new=AsyncMock(return_value=False)
+    ):
+        good_order = client.post(
+            "/api/orders",
+            json={
+                "customer_name": "Ірина",
+                "phone": "068-111-22-33",
+                "delivery_type": "pickup",
+                "scheduled_time": "18:30",
+                "promo_code": "pickup5",
+                "payment_method": "card_courier",
+                "items": [{"id": 10, "quantity": 1}],  # 899 грн -> -5% = 45 грн -> 854 грн
+            },
+        )
+        assert good_order.status_code == 201
+        body = good_order.json()
+        assert body["scheduled_time"] == "18:30"
+        assert body["promo_code"] == "PICKUP5"
+        assert body["discount_amount"] == 45
+        assert body["final_total"] == 854
 
 
 def test_legacy_call_request_endpoint(client: TestClient):

@@ -9,7 +9,9 @@ import { initHeader } from "./header.js";
 import {
   initMenuEvents,
   renderCategoryNav,
+  renderFeaturedCarousel,
   renderMenuGrid,
+  renderRepeatOrderBanner,
   selectCategory,
 } from "./menu.js";
 import { initReviews } from "./reviews.js";
@@ -23,7 +25,6 @@ async function loadCatalog() {
     syncCartWithCatalog(data.items || []);
   } catch (err) {
     console.error("Failed to fetch /api/menu, trying fallback menu.json:", err);
-    // Graceful static fallback if previewed without backend
     const res = await fetch("./menu.json");
     const raw = await res.json();
     const labelMap = {
@@ -68,6 +69,8 @@ async function bootstrap() {
   initReviews();
 
   await loadCatalog();
+  renderFeaturedCarousel();
+  renderRepeatOrderBanner();
 
   const params = new URLSearchParams(window.location.search);
   const initialCat = params.get("category");

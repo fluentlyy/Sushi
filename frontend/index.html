@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sushi Bar Berdichev — Доставка суші, ролів та сетів у Бердичеві</title>
+    <title>Sushi Bar Berdichev — Авторські роли, сети та суші з доставкою у Бердичеві</title>
     <meta
       name="description"
-      content="Sushi Bar Berdichev — свіжі роли, авторські сети, гарячі роли та суші з безкоштовною доставкою по Бердичеву від 350 грн. Щодня з 11:00 до 21:00."
+      content="Sushi Bar Berdichev — перший суші-бар Бердичева. Авторські роли, великі сети, гарячі роли та суші з-під ножа. Безкоштовна доставка від 350 грн, щодня 11:00–21:00."
     />
     <link rel="icon" type="image/png" href="./imgs/logo.png" />
     <link rel="stylesheet" href="./css/reset.css" />
@@ -31,6 +31,7 @@
         </a>
 
         <nav class="main-nav" aria-label="Головна навігація">
+          <a href="#featured" class="main-nav__link">Хіти шефа</a>
           <a href="#menu" class="main-nav__link">Меню</a>
           <a href="#delivery" class="main-nav__link">Оплата й доставка</a>
           <a href="#about" class="main-nav__link">Про нас</a>
@@ -45,6 +46,17 @@
           </div>
 
           <div class="header-actions">
+            <button
+              type="button"
+              class="header-fav-btn"
+              id="headerFavBtn"
+              aria-label="Показати обрані страви"
+              title="Обрані страви"
+            >
+              <span aria-hidden="true">♥</span>
+              <span class="header-fav-btn__count" id="headerFavCount" hidden>0</span>
+            </button>
+
             <button
               type="button"
               class="header-cart-btn"
@@ -100,24 +112,27 @@
       <div class="category-bar">
         <div class="container">
           <nav class="category-strip" id="categoryNav" aria-label="Категорії меню">
-            <!-- Populated dynamically from /api/menu -->
+            <!-- Populated dynamically -->
           </nav>
         </div>
       </div>
     </header>
 
     <main id="top">
-      <!-- Hero Showcase -->
+      <!-- Editorial Bento Hero Showcase -->
       <section class="hero" aria-label="Головний банер">
+        <div class="hero__watermark" aria-hidden="true">寿司 • 職人</div>
         <div class="container hero__grid">
           <div class="hero__content">
             <span class="hero__eyebrow">Перший суші-бар Бердичева • Щодня 11:00–21:00</span>
             <h1 class="hero__title">
-              Свіжі роли та сети, приготовані <span class="text-accent">після вашого замовлення</span>
+              Свіжі роли та сети, створені
+              <em class="hero__title-em">для вашого смаку</em>
             </h1>
             <p class="hero__subtitle">
-              Готуємо з-під ножа зі свіжого лосося, вугра та сиру Філадельфія.
-              Швидка локальна доставка по Бердичеву — безкоштовно від 350 грн.
+              Ніяких вітринних заготовок — скручуємо кожен рол з-під ножа зі щедрою
+              порцією лосося, вугра та ніжного крем-сиру. Безкоштовна доставка від 350 ₴
+              або <strong>−5% за промокодом PICKUP5</strong> на самовивіз.
             </p>
             <div class="hero__actions">
               <a href="#menu" class="btn btn--primary" id="heroBrowseBtn">Переглянути меню</a>
@@ -131,18 +146,18 @@
                 <span class="hero-stat__label">Безкоштовна доставка</span>
               </div>
               <div>
-                <span class="hero-stat__val">129 позицій</span>
-                <span class="hero-stat__label">Сети, роли, суші та супи</span>
+                <span class="hero-stat__val">PICKUP5</span>
+                <span class="hero-stat__label">−5% на самовивіз</span>
               </div>
               <div>
-                <span class="hero-stat__val">100% свіжість</span>
-                <span class="hero-stat__label">Жодних заготовок</span>
+                <span class="hero-stat__val">100% з-під ножа</span>
+                <span class="hero-stat__label">Тільки свіжі інгредієнти</span>
               </div>
             </div>
           </div>
 
-          <div class="hero__visual">
-            <div class="hero-frame" id="heroShowcaseCard" role="button" tabindex="0" aria-label="Переглянути Філадельфія преміум">
+          <div class="hero-bento">
+            <article class="hero-frame hero-frame--main" data-hero-dish="111">
               <img
                 src="./imgs/philadelphia/philadelphia-premium.png"
                 alt="Філадельфія преміум з лососем, вугром та ікрою тобіко"
@@ -150,12 +165,72 @@
               />
               <div class="hero-frame__caption">
                 <div>
+                  <span class="hero-frame__tag">Хіт шефа • 370 г</span>
                   <div class="hero-frame__dish">Філадельфія преміум</div>
-                  <div class="hero-frame__meta">Лосось, вугор, ікра тобіко • 370 г</div>
                 </div>
-                <div class="hero-frame__price">325 ₴</div>
+                <button type="button" class="hero-quick-add" data-quick-add="111" aria-label="Додати Філадельфія преміум у кошик">
+                  325 ₴ <span>+</span>
+                </button>
               </div>
+            </article>
+
+            <div class="hero-bento__sub">
+              <article class="hero-frame hero-frame--sub" data-hero-dish="10">
+                <img
+                  src="./imgs/sets/philadelphia.png"
+                  alt="Сет Філадельфія — 940 г"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <div class="hero-frame__caption hero-frame__caption--compact">
+                  <div>
+                    <div class="hero-frame__dish">Сет Філадельфія</div>
+                    <span class="hero-frame__meta">940 г • Для компанії</span>
+                  </div>
+                  <button type="button" class="hero-quick-add" data-quick-add="10" aria-label="Додати Сет Філадельфія у кошик">
+                    899 ₴ <span>+</span>
+                  </button>
+                </div>
+              </article>
+
+              <article class="hero-frame hero-frame--sub" data-hero-dish="82">
+                <img
+                  src="./imgs/hot/hotto-losos.png"
+                  alt="Хотто з лососем — гарячий рол"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <div class="hero-frame__caption hero-frame__caption--compact">
+                  <div>
+                    <div class="hero-frame__dish">Хотто з лососем</div>
+                    <span class="hero-frame__meta">235 г • Гарячий темпура</span>
+                  </div>
+                  <button type="button" class="hero-quick-add" data-quick-add="82" aria-label="Додати Хотто з лососем у кошик">
+                    140 ₴ <span>+</span>
+                  </button>
+                </div>
+              </article>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Chef's Picks / Signature Showcase Carousel -->
+      <section class="featured-section" id="featured" aria-labelledby="featuredTitle">
+        <div class="container">
+          <div class="section-header section-header--compact">
+            <div>
+              <span class="section-eyebrow">Авторська добірка</span>
+              <h2 class="section-title" id="featuredTitle">Вибір шефа та хіти гостей</h2>
+            </div>
+            <div class="carousel-nav" aria-label="Прокрутка хітів">
+              <button type="button" class="carousel-btn" id="featuredPrevBtn" aria-label="Попередні страви">←</button>
+              <button type="button" class="carousel-btn" id="featuredNextBtn" aria-label="Наступні страви">→</button>
+            </div>
+          </div>
+
+          <div class="featured-track" id="featuredTrack">
+            <!-- Rendered dynamically with real-photo bestsellers -->
           </div>
         </div>
       </section>
@@ -163,6 +238,22 @@
       <!-- Menu Section -->
       <section class="section" id="menu" aria-labelledby="menuTitle">
         <div class="container">
+          <!-- Repeat Last Order Banner (shown automatically if returning customer has a saved order) -->
+          <div class="repeat-banner" id="repeatOrderBanner" hidden>
+            <div class="repeat-banner__info">
+              <span class="repeat-banner__badge">З поверненням!</span>
+              <span class="repeat-banner__text" id="repeatOrderText"></span>
+            </div>
+            <div class="repeat-banner__actions">
+              <button type="button" class="btn btn--primary btn--sm" id="repeatOrderApplyBtn">
+                ↻ Повторити замовлення
+              </button>
+              <button type="button" class="close-icon-btn" id="repeatOrderDismissBtn" aria-label="Приховати підказку">
+                &times;
+              </button>
+            </div>
+          </div>
+
           <div class="section-header">
             <div>
               <span class="section-eyebrow">Меню суші-бару</span>
@@ -193,7 +284,7 @@
                 type="search"
                 id="menuSearch"
                 class="search-box__input"
-                placeholder="Пошук за назвою або інгредієнтом (лосось, вугор...)"
+                placeholder="Пошук страв та інгредієнтів..."
                 autocomplete="off"
               />
               <button
@@ -210,7 +301,7 @@
             <div class="sort-wrap">
               <label for="menuSort" class="sort-wrap__label">Сортування:</label>
               <select id="menuSort" class="sort-select">
-                <option value="default">За замовчуванням</option>
+                <option value="default">За популярністю</option>
                 <option value="price_asc">Спочатку дешевші</option>
                 <option value="price_desc">Спочатку дорожчі</option>
                 <option value="weight_desc">За найбільшою вагою</option>
@@ -220,11 +311,11 @@
 
           <div class="filter-chips" id="tagFilters" role="group" aria-label="Фільтр за інгредієнтами">
             <button type="button" class="chip is-active" data-tag="">Усі</button>
-            <button type="button" class="chip" data-tag="salmon">Лосось</button>
-            <button type="button" class="chip" data-tag="eel">Вугор</button>
-            <button type="button" class="chip" data-tag="shrimp">Креветка</button>
-            <button type="button" class="chip" data-tag="tuna">Тунець</button>
-            <button type="button" class="chip" data-tag="spicy">Гострі</button>
+            <button type="button" class="chip" data-tag="salmon">🐟 Лосось</button>
+            <button type="button" class="chip" data-tag="eel">🐉 Вугор</button>
+            <button type="button" class="chip" data-tag="shrimp">🦐 Креветка</button>
+            <button type="button" class="chip" data-tag="tuna">🍣 Тунець</button>
+            <button type="button" class="chip" data-tag="spicy">🔥 Гострі</button>
           </div>
 
           <ul class="menu-grid" id="menuGrid" aria-live="polite">
@@ -250,26 +341,26 @@
               <div class="info-card__icon" aria-hidden="true">🚚</div>
               <h3 class="info-card__title">Безкоштовно від 350 ₴</h3>
               <p class="info-card__text">
-                Доставляємо по місту Бердичів безкоштовно при замовленні від 350 грн.
-                Для замовлень до 350 грн доставка здійснюється за тарифом таксі.
+                Доставляємо по місту Бердичів безкоштовно при сумі до сплати від 350 грн.
+                До 350 грн — доставка за тарифом таксі.
               </p>
             </article>
 
             <article class="info-card">
-              <div class="info-card__icon" aria-hidden="true">⏱️</div>
-              <h3 class="info-card__title">Мінімальне замовлення — 150 ₴</h3>
+              <div class="info-card__icon" aria-hidden="true">🕐</div>
+              <h3 class="info-card__title">Якнайшвидше або на час</h3>
               <p class="info-card__text">
-                Приймаємо замовлення щодня без вихідних з 11:00 до 21:00.
-                Готуємо одразу після підтвердження оператором.
+                Замовляйте доставку найближчим часом (~45–60 хв) або обирайте зручний
+                часовий слот на сьогодні в межах 11:00–21:00.
               </p>
             </article>
 
             <article class="info-card">
               <div class="info-card__icon" aria-hidden="true">🏪</div>
-              <h3 class="info-card__title">Самовивіз із закладу</h3>
+              <h3 class="info-card__title">Самовивіз зі знижкою −5%</h3>
               <p class="info-card__text">
-                Забирайте замовлення самостійно за адресою: м. Бердичів,
-                вул. Віталія Дульчика, 3 — завжди безкоштовно.
+                Забирайте замовлення за адресою: вул. Віталія Дульчика, 3 та активуйте
+                промокод <strong>PICKUP5</strong> для приємної знижки.
               </p>
             </article>
 
@@ -288,7 +379,7 @@
             <div>
               <h3 class="info-card__title">Перевірити статус замовлення</h3>
               <p class="info-card__text">
-                Введіть номер замовлення (наприклад, <strong>SB-20261126-A1B2</strong>) та останні 4 цифри телефону.
+                Введіть номер замовлення (наприклад, <strong>SB-20261127-A1B2</strong>) та останні 4 цифри телефону.
               </p>
             </div>
             <form class="status-checker__form" id="orderLookupForm" novalidate>
@@ -327,7 +418,7 @@
       <section class="section" id="about" aria-labelledby="aboutTitle">
         <div class="container about-grid">
           <div class="about-copy">
-            <span class="section-eyebrow">Наша історія</span>
+            <span class="section-eyebrow">Наша філософія</span>
             <h2 class="section-title" id="aboutTitle">
               Хто ми такі і чому ти полюбиш наш суші-бар
             </h2>
@@ -359,8 +450,8 @@
 
           <div class="about-visual">
             <img
-              src="./imgs/sets/philadelphia.png"
-              alt="Сет Філадельфія від Sushi Bar Berdichev"
+              src="./imgs/sets/morskii.png"
+              alt="Сет Морський від Sushi Bar Berdichev"
               loading="lazy"
               decoding="async"
             />
@@ -469,8 +560,8 @@
                   <div class="contact-row__val">Щодня без вихідних, 11:00 – 21:00</div>
                 </div>
                 <div>
-                  <span class="contact-row__label">Доставка</span>
-                  <div class="contact-row__val">Безкоштовно від 350 грн • Мін. замовлення 150 грн</div>
+                  <span class="contact-row__label">Доставка та акції</span>
+                  <div class="contact-row__val">Безкоштовно від 350 ₴ • Промокод PICKUP5 (−5%)</div>
                 </div>
               </div>
 
@@ -530,7 +621,7 @@
               </span>
             </a>
             <p class="footer-desc">
-              Свіжа японська кухня у Бердичеві. Готуємо з любов'ю та доставляємо вчасно.
+              Свіжа японська кухня у Бердичеві. Скручуємо з-під ножа та доставляємо вчасно.
             </p>
           </div>
 
@@ -549,6 +640,7 @@
           <div>
             <h3 class="footer-col__title">Інформація</h3>
             <ul class="footer-links">
+              <li><a href="#featured">Вибір шефа</a></li>
               <li><a href="#delivery">Оплата та доставка</a></li>
               <li><a href="#about">Про нас</a></li>
               <li><a href="#reviews">Залишити відгук</a></li>
@@ -602,6 +694,7 @@
         </button>
       </div>
       <nav class="mobile-drawer__nav">
+        <a href="#featured" data-drawer-close>Вибір шефа</a>
         <a href="#menu" data-drawer-close>Меню</a>
         <a href="#delivery" data-drawer-close>Оплата та доставка</a>
         <a href="#about" data-drawer-close>Про нас</a>
@@ -632,7 +725,7 @@
       <div class="delivery-progress" id="deliveryProgress"></div>
       <div class="cart-drawer__body" id="cartItemsList"></div>
       <div class="cart-addons" id="cartAddons">
-        <div class="cart-addons__title">Додати до замовлення</div>
+        <div class="cart-addons__title" id="cartAddonsTitle">Додати до замовлення</div>
         <div class="cart-addons__list" id="cartAddonsList"></div>
       </div>
       <div class="cart-drawer__foot" id="cartDrawerFooter"></div>

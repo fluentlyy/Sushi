@@ -22,7 +22,7 @@
         </div>
         <h1 class="admin-login-title">Вхід до панелі керування</h1>
         <p class="admin-login-sub">
-          Керуйте меню, порядком страв, замовленнями та відгуками у базі даних.
+          Керуйте меню, порядком страв, промокодами, замовленнями та відгуками.
         </p>
 
         <form id="loginForm" class="checkout-form" novalidate>
@@ -76,9 +76,13 @@
             <span>🍣 Меню та позиції</span>
             <span class="admin-nav__badge" id="navMenuCount">0</span>
           </button>
-          <button type="button" class="admin-nav__btn" data-tab="orders">
+          <button type="button" class="admin-nav__btn" data-tab="orders" id="navOrdersTabBtn">
             <span>📦 Замовлення</span>
             <span class="admin-nav__badge admin-nav__badge--accent" id="navNewOrdersCount">0</span>
+          </button>
+          <button type="button" class="admin-nav__btn" data-tab="promos">
+            <span>🎟 Промокоди</span>
+            <span class="admin-nav__badge" id="navPromosCount">0</span>
           </button>
           <button type="button" class="admin-nav__btn" data-tab="reviews">
             <span>⭐ Відгуки</span>
@@ -90,6 +94,10 @@
         </nav>
 
         <div class="admin-sidebar__foot">
+          <div class="admin-live-indicator">
+            <span class="live-dot"></span>
+            <span>Автооновлення (20с)</span>
+          </div>
           <div class="admin-user-pill">
             <span>Адміністратор:</span>
             <strong id="adminUsernameLabel">admin</strong>
@@ -114,18 +122,24 @@
           <div class="kpi-card">
             <span class="kpi-card__label">Нових замовлень</span>
             <strong class="kpi-card__val text-accent" id="statNewOrders">—</strong>
-            <span class="kpi-card__sub" id="statOrdersTotal">Всього замовлень: —</span>
+            <span class="kpi-card__sub" id="statOrdersTotal">Сьогодні: — • Всього: —</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-card__label">Загальна сума замовлень</span>
+            <span class="kpi-card__label">Виручка (всього)</span>
             <strong class="kpi-card__val" id="statRevenue">—</strong>
-            <span class="kpi-card__sub">Без урахування скасованих</span>
+            <span class="kpi-card__sub" id="statRevenueToday">Сьогодні: 0 ₴</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-card__label">Середній рейтинг</span>
+            <span class="kpi-card__label">Рейтинг та акції</span>
             <strong class="kpi-card__val" style="color: var(--gold)" id="statRating">—</strong>
-            <span class="kpi-card__sub" id="statReviewsSub">Відгуків: —</span>
+            <span class="kpi-card__sub" id="statReviewsSub">Відгуків: — • Промокодів: —</span>
           </div>
+        </section>
+
+        <!-- Top-Selling Dishes Analytics Bar -->
+        <section class="top-dishes-bar" id="topDishesBar" hidden aria-label="Топ продажів">
+          <span class="top-dishes-bar__label">🏆 Топ продажів:</span>
+          <div class="top-dishes-bar__list" id="topDishesList"></div>
         </section>
 
         <!-- TAB 1: MENU MANAGEMENT -->
@@ -134,7 +148,7 @@
             <div>
               <h1 class="admin-panel__title">Керування меню та порядком позицій</h1>
               <p class="admin-panel__desc">
-                Перетягуйте рядки мишею (⋮⋮) або використовуйте кнопки ↑ / ↓ всередині категорії, щоб змінити порядок відображення на сайті.
+                Перетягуйте рядки мишею (⋮⋮) або використовуйте кнопки ▲ / ▼ всередині категорії, щоб змінити порядок відображення на сайті.
               </p>
             </div>
             <button type="button" class="btn btn--primary" id="addDishBtn">
@@ -189,7 +203,7 @@
             <div>
               <h1 class="admin-panel__title">Замовлення клієнтів</h1>
               <p class="admin-panel__desc">
-                Оновлюйте статус замовлень — клієнти одразу бачать новий статус у перевірці замовлення на сайті.
+                Оновлюйте статус або друкуйте кухонний чек (🖨) в один клік.
               </p>
             </div>
             <button type="button" class="btn btn--secondary btn--sm" id="refreshOrdersBtn">
@@ -221,7 +235,24 @@
           <div class="admin-orders-list" id="adminOrdersList"></div>
         </section>
 
-        <!-- TAB 3: REVIEWS MODERATION -->
+        <!-- TAB 3: PROMO CODES MANAGER -->
+        <section class="admin-panel" id="tab-promos" hidden>
+          <div class="admin-panel__head">
+            <div>
+              <h1 class="admin-panel__title">Промокоди та знижки</h1>
+              <p class="admin-panel__desc">
+                Створюйте відсоткові (%) або фіксовані (₴) промокоди для доставки, самовивозу або всіх замовлень.
+              </p>
+            </div>
+            <button type="button" class="btn btn--primary" id="addPromoBtn">
+              + Новий промокод
+            </button>
+          </div>
+
+          <div class="admin-orders-list" id="adminPromosList"></div>
+        </section>
+
+        <!-- TAB 4: REVIEWS MODERATION -->
         <section class="admin-panel" id="tab-reviews" hidden>
           <div class="admin-panel__head">
             <div>
@@ -237,7 +268,7 @@
           <div class="admin-reviews-list" id="adminReviewsList"></div>
         </section>
 
-        <!-- TAB 4: DATABASE SYNC & BACKUP -->
+        <!-- TAB 5: DATABASE SYNC & BACKUP -->
         <section class="admin-panel" id="tab-tools" hidden>
           <div class="admin-panel__head">
             <div>
@@ -264,7 +295,7 @@
               <div class="info-card__icon">⬇️</div>
               <h2 class="info-card__title">Завантажити повний бекап (JSON)</h2>
               <p class="info-card__text">
-                Завантажує архівний файл <code>sushibar-backup.json</code> з усіма стравами, замовленнями та відгуками.
+                Завантажує архівний файл <code>sushibar-backup.json</code> з усіма стравами, промокодами, замовленнями та відгуками.
               </p>
               <a href="/api/admin/export" class="btn btn--secondary btn--sm" style="align-self: flex-start; margin-top: 8px">
                 Завантажити бекап
@@ -405,6 +436,68 @@
           <div style="display: flex; gap: 10px; justify-content: flex-end">
             <button type="button" class="btn btn--ghost" id="cancelDishBtn">Скасувати</button>
             <button type="submit" class="btn btn--primary" id="saveDishBtn">Зберегти страву</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Create Promo Code Modal -->
+    <div class="modal modal--narrow" id="promoModal" role="dialog" aria-modal="true" aria-labelledby="promoModalTitle" aria-hidden="true">
+      <div class="modal__header">
+        <h2 class="cart-drawer__title" id="promoModalTitle">Новий промокод</h2>
+        <button type="button" class="close-icon-btn" id="closePromoModal" aria-label="Закрити">&times;</button>
+      </div>
+      <div class="modal__body">
+        <form id="promoForm" class="checkout-form" novalidate>
+          <div class="checkout-row">
+            <div class="form-field">
+              <label for="promoCodeInput" class="form-label">Код (латиниця/цифри) *</label>
+              <input type="text" id="promoCodeInput" class="form-input" style="text-transform: uppercase" placeholder="SUMMER15" maxlength="24" required />
+            </div>
+            <div class="form-field">
+              <label for="promoAppliesTo" class="form-label">Діє на</label>
+              <select id="promoAppliesTo" class="form-input">
+                <option value="all">Усі замовлення</option>
+                <option value="pickup">Лише самовивіз</option>
+                <option value="delivery">Лише доставка</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="dish-metrics-row" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+            <div class="form-field">
+              <label for="promoDiscountType" class="form-label">Тип знижки</label>
+              <select id="promoDiscountType" class="form-input">
+                <option value="percent">Відсоток (%)</option>
+                <option value="fixed">Фіксована (₴)</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="promoDiscountVal" class="form-label">Розмір *</label>
+              <input type="number" id="promoDiscountVal" class="form-input" min="1" max="10000" value="10" required />
+            </div>
+            <div class="form-field">
+              <label for="promoMinOrder" class="form-label">Мін. сума (₴)</label>
+              <input type="number" id="promoMinOrder" class="form-input" min="0" max="100000" value="150" />
+            </div>
+          </div>
+
+          <div class="checkout-row">
+            <div class="form-field">
+              <label for="promoDescription" class="form-label">Короткий опис</label>
+              <input type="text" id="promoDescription" class="form-input" placeholder="Знижка 15% на вихідні" maxlength="160" />
+            </div>
+            <div class="form-field">
+              <label for="promoMaxUses" class="form-label">Ліміт використань</label>
+              <input type="number" id="promoMaxUses" class="form-input" min="1" max="1000000" placeholder="Без ліміту" />
+            </div>
+          </div>
+
+          <p class="form-error" id="promoFormError" hidden></p>
+
+          <div style="display: flex; gap: 10px; justify-content: flex-end">
+            <button type="button" class="btn btn--ghost" id="cancelPromoBtn">Скасувати</button>
+            <button type="submit" class="btn btn--primary" id="savePromoBtn">Створити промокод</button>
           </div>
         </form>
       </div>

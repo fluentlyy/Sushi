@@ -44,11 +44,21 @@ class Settings:
     telegram_bot_token: str
     telegram_chat_id: str
     telegram_enabled: bool
+    admin_path: str
     admin_username: str
     admin_password: str
+    admin_password_hash: str
     admin_secret_key: str
     min_order_amount: int = 150
     free_delivery_threshold: int = 350
+
+
+def _normalize_admin_path(raw: str | None) -> str:
+    val = (raw or "/admin").strip()
+    if not val.startswith("/"):
+        val = "/" + val
+    val = val.rstrip("/")
+    return val or "/admin"
 
 
 def get_settings() -> Settings:
@@ -72,8 +82,10 @@ def get_settings() -> Settings:
         telegram_bot_token=token,
         telegram_chat_id=chat_id,
         telegram_enabled=bool(tg_flag and token and chat_id),
+        admin_path=_normalize_admin_path(os.getenv("ADMIN_PATH", "/admin")),
         admin_username=os.getenv("ADMIN_USERNAME", "admin").strip(),
-        admin_password=os.getenv("ADMIN_PASSWORD", "sushibar-admin-2026"),
+        admin_password=os.getenv("ADMIN_PASSWORD", ""),
+        admin_password_hash=os.getenv("ADMIN_PASSWORD_HASH", "").strip(),
         admin_secret_key=os.getenv(
             "ADMIN_SECRET_KEY", "sb-default-change-me-in-env-00000000"
         ),

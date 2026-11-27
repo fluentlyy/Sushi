@@ -1,8 +1,9 @@
-"""Order creation, server-side pricing validation, status lookup, and legacy endpoint."""
+"""Order creation, promo code evaluation, status lookup, and legacy endpoint."""
 
 from __future__ import annotations
 
 import secrets
+import sqlite3
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -17,6 +18,8 @@ from app.schemas import (
     OrderItemOut,
     OrderResponse,
     OrderStatusResponse,
+    PromoValidateIn,
+    PromoValidateOut,
 )
 from app.services.telegram import send_order_notification
 
@@ -42,10 +45,87 @@ def _generate_order_number() -> str:
     return f"SB-{today}-{suffix}"
 
 
+def evaluate_promo(
+    conn: sqlite3.Connection,
+    raw_code: str,
+    subtotal: int,
+    delivery_type: str,
+) -> PromoValidateOut:
+    """Validate promo code rules and calculate exact discount amount."""
+    code = raw_code.strip().upper()
+    row = conn.execute(
+        "SELECT * FROM promo_codes WHERE code = ?",
+        (code,),
+    ).fetchone()
+
+    if not row or not bool(row["is_active"]):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Промокод не знайдено або він вже неактивний",
+        )
+
+    max_uses = row["max_uses"]
+    if max_uses is not None and int(row["usage_count"]) >= int(max_uses):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ліміт використань цього промокоду вичерпано",
+        )
+
+    applies_to = str(row["applies_to"])
+    if applies_to == "pickup" and delivery_type != "pickup":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Цей промокод діє лише при самовивозі",
+        )
+    if applies_to == "delivery" and delivery_type != "delivery":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Цей промокод діє лише на доставку",
+        )
+
+    min_amt = int(row["min_order_amount"])
+    if subtotal < min_amt:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Промокод {code} діє при замовленні від {min_amt} грн",
+        )
+
+    dtype = str(row["discount_type"])
+    dval = int(row["discount_value"])
+    if dtype == "percent":
+        discount_amount = int(round(subtotal * dval / 100.0))
+    else:
+        discount_amount = min(subtotal, dval)
+
+    final_total = max(0, subtotal - discount_amount)
+    label = f"-{dval}%" if dtype == "percent" else f"-{dval} грн"
+
+    return PromoValidateOut(
+        valid=True,
+        code=code,
+        description=str(row["description"] or ""),
+        discount_type=dtype,
+        discount_value=dval,
+        discount_amount=discount_amount,
+        final_total=final_total,
+        message=f"Промокод {code} застосовано ({label}, економія {discount_amount} грн)",
+    )
+
+
+@router.post("/promos/validate", response_model=PromoValidateOut)
+def validate_promo_code(payload: PromoValidateIn) -> PromoValidateOut:
+    with get_db() as conn:
+        return evaluate_promo(
+            conn,
+            payload.code,
+            payload.subtotal,
+            payload.delivery_type,
+        )
+
+
 async def _create_and_notify_order(payload: OrderCreateIn) -> OrderResponse:
     settings = get_settings()
 
-    # Merge duplicate item IDs cleanly
     qty_by_id: dict[int, int] = {}
     for entry in payload.items:
         qty_by_id[entry.id] = qty_by_id.get(entry.id, 0) + entry.quantity
@@ -99,10 +179,29 @@ async def _create_and_notify_order(payload: OrderCreateIn) -> OrderResponse:
                 detail=f"Мінімальна сума замовлення — {settings.min_order_amount} грн (зараз {subtotal} грн).",
             )
 
+        applied_promo: str | None = None
+        discount_amount = 0
+        final_total = subtotal
+
+        if payload.promo_code:
+            promo_eval = evaluate_promo(
+                conn,
+                payload.promo_code,
+                subtotal,
+                payload.delivery_type,
+            )
+            applied_promo = promo_eval.code
+            discount_amount = promo_eval.discount_amount
+            final_total = promo_eval.final_total
+            conn.execute(
+                "UPDATE promo_codes SET usage_count = usage_count + 1 WHERE code = ?",
+                (applied_promo,),
+            )
+
         if payload.delivery_type == "pickup":
             free_delivery = True
             delivery_note = "Самовивіз (безкоштовно)"
-        elif subtotal >= settings.free_delivery_threshold:
+        elif final_total >= settings.free_delivery_threshold:
             free_delivery = True
             delivery_note = "Безкоштовно"
         else:
@@ -116,9 +215,10 @@ async def _create_and_notify_order(payload: OrderCreateIn) -> OrderResponse:
             """
             INSERT INTO orders (
                 order_number, customer_name, phone, delivery_type, address,
-                payment_method, change_from, utensils_count, comment,
-                subtotal, free_delivery, delivery_note, status, telegram_sent, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 0, ?)
+                scheduled_time, payment_method, change_from, utensils_count, comment,
+                subtotal, promo_code, discount_amount, final_total,
+                free_delivery, delivery_note, status, telegram_sent, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 0, ?)
             """,
             (
                 order_number,
@@ -126,11 +226,15 @@ async def _create_and_notify_order(payload: OrderCreateIn) -> OrderResponse:
                 payload.phone,
                 payload.delivery_type,
                 payload.address,
+                payload.scheduled_time,
                 payload.payment_method,
                 payload.change_from,
                 payload.utensils_count,
                 payload.comment,
                 subtotal,
+                applied_promo,
+                discount_amount,
+                final_total,
                 1 if free_delivery else 0,
                 delivery_note,
                 created_at,
@@ -164,11 +268,15 @@ async def _create_and_notify_order(payload: OrderCreateIn) -> OrderResponse:
         phone=payload.phone,
         delivery_type=payload.delivery_type,
         address=payload.address,
+        scheduled_time=payload.scheduled_time,
         payment_method=payload.payment_method,
         change_from=payload.change_from,
         utensils_count=payload.utensils_count,
         comment=payload.comment,
         subtotal=subtotal,
+        promo_code=applied_promo,
+        discount_amount=discount_amount,
+        final_total=final_total,
         free_delivery=free_delivery,
         delivery_note=delivery_note,
         telegram_notified=False,
@@ -206,7 +314,8 @@ def lookup_order_status(
     with get_db() as conn:
         order_row = conn.execute(
             """
-            SELECT id, order_number, phone, delivery_type, subtotal,
+            SELECT id, order_number, phone, delivery_type, scheduled_time,
+                   subtotal, promo_code, discount_amount, final_total,
                    free_delivery, delivery_note, status, created_at
             FROM orders
             WHERE order_number = ?
@@ -229,12 +338,20 @@ def lookup_order_status(
             (order_row["id"],),
         ).fetchall()
 
+    subtotal_val = int(order_row["subtotal"])
+    discount_val = int(order_row["discount_amount"] or 0)
+    final_val = int(order_row["final_total"] or max(0, subtotal_val - discount_val))
+
     return OrderStatusResponse(
         order_number=order_row["order_number"],
         status=order_row["status"],
         status_label=STATUS_LABELS.get(order_row["status"], order_row["status"]),
         delivery_type=order_row["delivery_type"],
-        subtotal=order_row["subtotal"],
+        scheduled_time=order_row["scheduled_time"],
+        subtotal=subtotal_val,
+        promo_code=order_row["promo_code"],
+        discount_amount=discount_val,
+        final_total=final_val,
         free_delivery=bool(order_row["free_delivery"]),
         delivery_note=order_row["delivery_note"],
         created_at=order_row["created_at"],
@@ -276,4 +393,5 @@ async def legacy_call_request(payload: LegacyCallRequestIn) -> dict:
         "message": "Заявку успішно відправлено!",
         "order_number": order.order_number,
         "subtotal": order.subtotal,
+        "final_total": order.final_total,
     }

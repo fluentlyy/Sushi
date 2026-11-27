@@ -1,16 +1,22 @@
-"""SQLite database initialization, connection handling, and menu seeding."""
+"""SQLite database initialization, non-destructive migrations, and seeding."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
 from app.config import get_settings
 
 SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS menu_items (
     id INTEGER PRIMARY KEY,
     category TEXT NOT NULL,
@@ -29,6 +35,22 @@ CREATE TABLE IF NOT EXISTS menu_items (
 CREATE INDEX IF NOT EXISTS idx_menu_items_category ON menu_items(category);
 CREATE INDEX IF NOT EXISTS idx_menu_items_is_new ON menu_items(is_new);
 
+CREATE TABLE IF NOT EXISTS promo_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    discount_type TEXT NOT NULL CHECK(discount_type IN ('percent', 'fixed')),
+    discount_value INTEGER NOT NULL CHECK(discount_value > 0),
+    min_order_amount INTEGER NOT NULL DEFAULT 0,
+    applies_to TEXT NOT NULL DEFAULT 'all' CHECK(applies_to IN ('all', 'delivery', 'pickup')),
+    max_uses INTEGER,
+    usage_count INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_promo_codes_code ON promo_codes(code);
+
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     order_number TEXT UNIQUE NOT NULL,
@@ -36,11 +58,15 @@ CREATE TABLE IF NOT EXISTS orders (
     phone TEXT NOT NULL,
     delivery_type TEXT NOT NULL CHECK(delivery_type IN ('delivery', 'pickup')),
     address TEXT,
+    scheduled_time TEXT,
     payment_method TEXT NOT NULL CHECK(payment_method IN ('cash', 'card_courier')),
     change_from INTEGER,
     utensils_count INTEGER NOT NULL DEFAULT 1,
     comment TEXT,
     subtotal INTEGER NOT NULL CHECK(subtotal >= 0),
+    promo_code TEXT,
+    discount_amount INTEGER NOT NULL DEFAULT 0,
+    final_total INTEGER NOT NULL DEFAULT 0,
     free_delivery INTEGER NOT NULL DEFAULT 0,
     delivery_note TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'new',
@@ -98,17 +124,92 @@ def get_db(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
+    """Safely upgrade pre-existing orders tables with v2.1 columns."""
+    existing_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()
+    }
+    migrations = [
+        ("scheduled_time", "ALTER TABLE orders ADD COLUMN scheduled_time TEXT"),
+        ("promo_code", "ALTER TABLE orders ADD COLUMN promo_code TEXT"),
+        (
+            "discount_amount",
+            "ALTER TABLE orders ADD COLUMN discount_amount INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "final_total",
+            "ALTER TABLE orders ADD COLUMN final_total INTEGER NOT NULL DEFAULT 0",
+        ),
+    ]
+    for col_name, ddl in migrations:
+        if col_name not in existing_cols:
+            conn.execute(ddl)
+
+    conn.execute(
+        "UPDATE orders SET final_total = subtotal WHERE final_total = 0 AND discount_amount = 0"
+    )
+
+
+def seed_default_promos(conn: sqlite3.Connection) -> None:
+    """Seed starter promo codes once so admins can edit/toggle/delete them freely."""
+    already = conn.execute(
+        "SELECT value FROM app_meta WHERE key = 'promos_seeded'"
+    ).fetchone()
+    if already:
+        return
+
+    now = datetime.now(timezone.utc).isoformat()
+    starters = [
+        (
+            "PICKUP5",
+            "Знижка 5% на замовлення із самовивозом",
+            "percent",
+            5,
+            150,
+            "pickup",
+            None,
+            1,
+            now,
+        ),
+        (
+            "SUSHI10",
+            "Знижка 10% на замовлення від 600 грн",
+            "percent",
+            10,
+            600,
+            "all",
+            None,
+            1,
+            now,
+        ),
+    ]
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO promo_codes (
+            code, description, discount_type, discount_value,
+            min_order_amount, applies_to, max_uses, is_active, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        starters,
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('promos_seeded', '1')"
+    )
+
+
 def init_db(db_path: Path | None = None, seed_menu: bool = True) -> None:
     settings = get_settings()
     path = db_path or settings.database_path
     with get_db(path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _migrate_orders_columns(conn)
         if seed_menu:
             seed_menu_from_json(conn, settings.menu_seed_path)
+            seed_default_promos(conn)
 
 
 def seed_menu_from_json(conn: sqlite3.Connection, seed_path: Path) -> int:
-    """Seed menu_items from client/menu.json if the table is empty."""
+    """Seed menu_items from frontend/menu.json if the table is empty."""
     existing = conn.execute("SELECT COUNT(*) AS cnt FROM menu_items").fetchone()["cnt"]
     if existing > 0 or not seed_path.exists():
         return 0

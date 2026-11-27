@@ -1,9 +1,10 @@
-"""Admin Panel API: auth, menu CRUD & reordering, image gallery/upload, orders, reviews, export/sync."""
+"""Admin Panel API: auth, menu CRUD & reordering, promos, analytics, images, orders, reviews, export."""
 
 from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +25,8 @@ from fastapi.responses import JSONResponse
 
 from app.auth import (
     clear_session_cookie,
+    get_client_ip,
+    login_lockout,
     login_rate_limiter,
     require_admin,
     set_session_cookie,
@@ -32,6 +35,7 @@ from app.auth import (
 from app.config import CATEGORY_META, get_settings
 from app.database import get_db
 from app.routers.orders import STATUS_LABELS
+from app.services.telegram import send_security_alert
 from app.schemas import (
     AdminDashboardStatsOut,
     AdminLoginIn,
@@ -40,9 +44,13 @@ from app.schemas import (
     AdminMenuItemUpdateIn,
     AdminOrderOut,
     AdminOrderStatusUpdateIn,
+    AdminPromoCreateIn,
+    AdminPromoOut,
+    AdminPromoUpdateIn,
     AdminReorderIn,
     OrderItemOut,
     ReviewOut,
+    TopDishStat,
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -72,6 +80,22 @@ def _row_to_admin_item(row) -> AdminMenuItemOut:
     )
 
 
+def _row_to_promo(row) -> AdminPromoOut:
+    return AdminPromoOut(
+        id=int(row["id"]),
+        code=str(row["code"]),
+        description=str(row["description"] or ""),
+        discount_type=row["discount_type"],
+        discount_value=int(row["discount_value"]),
+        min_order_amount=int(row["min_order_amount"]),
+        applies_to=row["applies_to"],
+        max_uses=int(row["max_uses"]) if row["max_uses"] is not None else None,
+        usage_count=int(row["usage_count"]),
+        is_active=bool(row["is_active"]),
+        created_at=str(row["created_at"]),
+    )
+
+
 def _check_login_rate(request: Request) -> None:
     login_rate_limiter.check(request)
 
@@ -80,14 +104,59 @@ def _check_login_rate(request: Request) -> None:
 # AUTHENTICATION
 # ===========================
 @router.post("/login", dependencies=[Depends(_check_login_rate)])
-def admin_login(payload: AdminLoginIn, response: Response) -> dict:
+async def admin_login(
+    payload: AdminLoginIn,
+    request: Request,
+    response: Response,
+) -> dict:
+    client_ip = get_client_ip(request)
+    locked, remaining_sec = login_lockout.is_locked(client_ip)
+    if locked:
+        mins = max(1, (remaining_sec + 59) // 60)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Забагато невдалих спроб входу. Спробуйте знову через {mins} хв.",
+        )
+
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    user_agent = (request.headers.get("user-agent") or "unknown")[:120]
+
     if not verify_credentials(payload.username, payload.password):
+        attempts, just_locked = login_lockout.record_failure(client_ip)
+        if attempts >= 3:
+            await send_security_alert(
+                "⚠️ Підозріла активність в Адмін-панелі",
+                [
+                    f"Невдалих спроб поспіль: {attempts}"
+                    + (" (IP заблоковано на 15 хв)" if just_locked else ""),
+                    f"Логін: {payload.username.strip()}",
+                    f"IP: {client_ip}",
+                    f"Час: {now_str}",
+                ],
+            )
+        if just_locked:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Забагато невдалих спроб входу. Доступ тимчасово заблоковано на 15 хвилин.",
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Невірний логін або пароль",
         )
-    set_session_cookie(response, payload.username.strip())
-    return {"authenticated": True, "username": payload.username.strip()}
+
+    login_lockout.record_success(client_ip)
+    clean_user = payload.username.strip()
+    set_session_cookie(response, clean_user)
+    await send_security_alert(
+        "🔐 Вхід в Адмін-панель",
+        [
+            f"Користувач: {clean_user}",
+            f"IP: {client_ip}",
+            f"Пристрій: {user_agent}",
+            f"Час: {now_str}",
+        ],
+    )
+    return {"authenticated": True, "username": clean_user}
 
 
 @router.post("/logout")
@@ -102,10 +171,12 @@ def admin_me(username: str = Depends(require_admin)) -> dict:
 
 
 # ===========================
-# DASHBOARD STATS
+# DASHBOARD STATS & ANALYTICS
 # ===========================
 @router.get("/stats", response_model=AdminDashboardStatsOut)
 def admin_stats(_admin: str = Depends(require_admin)) -> AdminDashboardStatsOut:
+    today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
     with get_db() as conn:
         menu_stats = conn.execute(
             """
@@ -121,13 +192,34 @@ def admin_stats(_admin: str = Depends(require_admin)) -> AdminDashboardStatsOut:
             SELECT
                 COUNT(*) AS total,
                 SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_cnt,
-                COALESCE(SUM(CASE WHEN status != 'cancelled' THEN subtotal ELSE 0 END), 0) AS revenue
+                SUM(CASE WHEN created_at LIKE ? THEN 1 ELSE 0 END) AS today_cnt,
+                COALESCE(SUM(CASE WHEN status != 'cancelled' THEN final_total ELSE 0 END), 0) AS revenue,
+                COALESCE(SUM(CASE WHEN status != 'cancelled' AND created_at LIKE ? THEN final_total ELSE 0 END), 0) AS today_rev
             FROM orders
-            """
+            """,
+            (f"{today_prefix}%", f"{today_prefix}%"),
+        ).fetchone()
+        promo_stats = conn.execute(
+            "SELECT COUNT(*) AS active_cnt FROM promo_codes WHERE is_active = 1"
         ).fetchone()
         rev_stats = conn.execute(
             "SELECT COUNT(*) AS cnt, COALESCE(AVG(rating), 0) AS avg_rating FROM reviews"
         ).fetchone()
+        top_rows = conn.execute(
+            """
+            SELECT
+                oi.menu_item_id,
+                oi.item_name,
+                SUM(oi.quantity) AS total_qty,
+                SUM(oi.line_total) AS total_rev
+            FROM order_items oi
+            JOIN orders o ON o.id = oi.order_id
+            WHERE o.status != 'cancelled'
+            GROUP BY oi.menu_item_id, oi.item_name
+            ORDER BY total_qty DESC, total_rev DESC
+            LIMIT 5
+            """
+        ).fetchall()
 
     return AdminDashboardStatsOut(
         total_menu_items=int(menu_stats["total"] or 0),
@@ -135,9 +227,21 @@ def admin_stats(_admin: str = Depends(require_admin)) -> AdminDashboardStatsOut:
         hidden_menu_items=int(menu_stats["hidden"] or 0),
         total_orders=int(order_stats["total"] or 0),
         new_orders=int(order_stats["new_cnt"] or 0),
+        today_orders=int(order_stats["today_cnt"] or 0),
         total_revenue=int(order_stats["revenue"] or 0),
+        today_revenue=int(order_stats["today_rev"] or 0),
+        active_promos=int(promo_stats["active_cnt"] or 0),
         total_reviews=int(rev_stats["cnt"] or 0),
         average_rating=round(float(rev_stats["avg_rating"] or 0), 1),
+        top_dishes=[
+            TopDishStat(
+                menu_item_id=int(r["menu_item_id"]),
+                item_name=str(r["item_name"]),
+                total_qty=int(r["total_qty"]),
+                total_revenue=int(r["total_rev"]),
+            )
+            for r in top_rows
+        ],
     )
 
 
@@ -253,9 +357,7 @@ def admin_reorder_menu(
     payload: AdminReorderIn,
     _admin: str = Depends(require_admin),
 ) -> dict:
-    """Persist new display positions for a list of menu item IDs."""
     with get_db() as conn:
-        # Preserve relative order starting from min existing sort_order (or 1)
         placeholders = ",".join("?" for _ in payload.ordered_ids)
         rows = conn.execute(
             f"SELECT id, sort_order FROM menu_items WHERE id IN ({placeholders})",
@@ -339,6 +441,105 @@ def admin_delete_menu_item(
 
 
 # ===========================
+# PROMO CODES MANAGEMENT
+# ===========================
+@router.get("/promos", response_model=list[AdminPromoOut])
+def admin_list_promos(_admin: str = Depends(require_admin)) -> list[AdminPromoOut]:
+    with get_db() as conn:
+        rows = conn.execute("SELECT * FROM promo_codes ORDER BY id DESC").fetchall()
+    return [_row_to_promo(r) for r in rows]
+
+
+@router.post(
+    "/promos",
+    response_model=AdminPromoOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def admin_create_promo(
+    payload: AdminPromoCreateIn,
+    _admin: str = Depends(require_admin),
+) -> AdminPromoOut:
+    created_at = datetime.now(timezone.utc).isoformat()
+    with get_db() as conn:
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO promo_codes (
+                    code, description, discount_type, discount_value,
+                    min_order_amount, applies_to, max_uses, is_active, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    payload.code,
+                    payload.description.strip(),
+                    payload.discount_type,
+                    payload.discount_value,
+                    payload.min_order_amount,
+                    payload.applies_to,
+                    payload.max_uses,
+                    1 if payload.is_active else 0,
+                    created_at,
+                ),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Промокод «{payload.code}» вже існує",
+            )
+        row = conn.execute("SELECT * FROM promo_codes WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _row_to_promo(row)
+
+
+@router.patch("/promos/{promo_id}", response_model=AdminPromoOut)
+def admin_update_promo(
+    promo_id: int,
+    payload: AdminPromoUpdateIn,
+    _admin: str = Depends(require_admin),
+) -> AdminPromoOut:
+    data = payload.model_dump(exclude_unset=True)
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Не передано полів для оновлення",
+        )
+
+    set_clauses: list[str] = []
+    values: list[object] = []
+    for col, val in data.items():
+        set_clauses.append(f"{col} = ?")
+        values.append((1 if val else 0) if col == "is_active" else val)
+    values.append(promo_id)
+
+    with get_db() as conn:
+        cur = conn.execute(
+            f"UPDATE promo_codes SET {', '.join(set_clauses)} WHERE id = ?",
+            values,
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Промокод не знайдено",
+            )
+        row = conn.execute("SELECT * FROM promo_codes WHERE id = ?", (promo_id,)).fetchone()
+    return _row_to_promo(row)
+
+
+@router.delete("/promos/{promo_id}")
+def admin_delete_promo(
+    promo_id: int,
+    _admin: str = Depends(require_admin),
+) -> dict:
+    with get_db() as conn:
+        cur = conn.execute("DELETE FROM promo_codes WHERE id = ?", (promo_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Промокод не знайдено",
+            )
+    return {"deleted": True, "id": promo_id}
+
+
+# ===========================
 # IMAGE GALLERY & SAFE UPLOAD
 # ===========================
 def _has_valid_image_magic(content: bytes, ext: str) -> bool:
@@ -383,7 +584,7 @@ async def admin_upload_image(
     file: UploadFile = File(...),
     _admin: str = Depends(require_admin),
 ) -> dict:
-    """Save a NEW uploaded image strictly into client/imgs/uploads/ without touching existing assets."""
+    """Save a NEW uploaded image strictly into frontend/imgs/uploads/ without touching existing assets."""
     original_name = file.filename or "photo.png"
     ext = Path(original_name).suffix.lower()
     if ext not in ALLOWED_IMAGE_EXTS:
@@ -472,6 +673,10 @@ def admin_list_orders(
             if q not in hay:
                 continue
 
+        subtotal_val = int(r["subtotal"])
+        discount_val = int(r["discount_amount"] or 0)
+        final_val = int(r["final_total"] or max(0, subtotal_val - discount_val))
+
         result.append(
             AdminOrderOut(
                 id=r["id"],
@@ -482,11 +687,15 @@ def admin_list_orders(
                 phone=r["phone"],
                 delivery_type=r["delivery_type"],
                 address=r["address"],
+                scheduled_time=r["scheduled_time"],
                 payment_method=r["payment_method"],
                 change_from=r["change_from"],
                 utensils_count=r["utensils_count"],
                 comment=r["comment"],
-                subtotal=r["subtotal"],
+                subtotal=subtotal_val,
+                promo_code=r["promo_code"],
+                discount_amount=discount_val,
+                final_total=final_val,
                 free_delivery=bool(r["free_delivery"]),
                 delivery_note=r["delivery_note"],
                 telegram_sent=bool(r["telegram_sent"]),
@@ -611,7 +820,7 @@ def _build_menu_json_dict(conn) -> dict[str, list[dict]]:
 
 @router.post("/sync-menu-json")
 def admin_sync_menu_json(_admin: str = Depends(require_admin)) -> dict:
-    """Export current SQLite menu_items back to client/menu.json."""
+    """Export current SQLite menu_items back to frontend/menu.json."""
     settings = get_settings()
     with get_db() as conn:
         grouped = _build_menu_json_dict(conn)
@@ -630,9 +839,13 @@ def admin_sync_menu_json(_admin: str = Depends(require_admin)) -> dict:
 
 @router.get("/export")
 def admin_export_backup(_admin: str = Depends(require_admin)) -> JSONResponse:
-    """Download a full JSON backup of menu, orders, and reviews."""
+    """Download a full JSON backup of menu, promo codes, orders, and reviews."""
     with get_db() as conn:
         menu_grouped = _build_menu_json_dict(conn)
+        promos = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM promo_codes ORDER BY id DESC").fetchall()
+        ]
         orders = [
             dict(r)
             for r in conn.execute("SELECT * FROM orders ORDER BY id DESC").fetchall()
@@ -649,6 +862,7 @@ def admin_export_backup(_admin: str = Depends(require_admin)) -> JSONResponse:
     payload = {
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "menu": menu_grouped,
+        "promo_codes": promos,
         "orders": orders,
         "order_items": order_items,
         "reviews": reviews,
