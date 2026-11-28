@@ -247,7 +247,7 @@ def test_admin_promos_crud_and_top_dishes_analytics(admin_client: TestClient):
             },
         )
         assert o1.status_code == 201
-        assert o1.json()["final_total"] == 300
+        assert o1.json()["final_total"] == 390
 
         o2 = admin_client.post(
             "/api/orders",
@@ -265,7 +265,7 @@ def test_admin_promos_crud_and_top_dishes_analytics(admin_client: TestClient):
     # Analytics reflects top dish & revenue
     stats = admin_client.get("/api/admin/stats").json()
     assert stats["today_orders"] == 1
-    assert stats["today_revenue"] == 300
+    assert stats["today_revenue"] == 390
     assert len(stats["top_dishes"]) == 1
     assert stats["top_dishes"][0]["menu_item_id"] == 8
 

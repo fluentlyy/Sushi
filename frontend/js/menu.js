@@ -42,13 +42,14 @@ const CATEGORY_TITLES = {
   favorites: "Обрані страви",
   all: "Усе меню",
   sets: "Сети",
+  philadelfii: "Філадельфії та Дракони",
   rolls: "Роли",
-  philadelfii: "Філадельфії",
-  hot: "Гарячі роли",
-  sushi: "Суші",
-  "soupes-salades": "Гаряче та салати",
-  drinks: "Напої",
-  extra: "Доповнення",
+  maki: "Макі та Футо-макі",
+  hot: "Гарячі та запечені",
+  burgers: "Бургери, хот-доги та шоти",
+  sushi: "Суші та Інарі",
+  "soupes-salades": "Закуски, супи та салати",
+  drinks: "Напої та доповнення",
 };
 
 function isPlaceholderImage(path) {

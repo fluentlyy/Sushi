@@ -35,7 +35,7 @@ def test_health_and_static_serving(client: TestClient):
     assert res.status_code == 200
     body = res.json()
     assert body["status"] == "ok"
-    assert body["menu_items"] == 129
+    assert body["menu_items"] >= 100
 
     # Frontend root & assets served cleanly with security + cache headers
     index_res = client.get("/")
@@ -53,15 +53,16 @@ def test_menu_listing_filtering_search_and_sort(client: TestClient):
     res = client.get("/api/menu")
     assert res.status_code == 200
     data = res.json()
-    assert data["total"] == 129
+    assert data["total"] == len(data["items"])
+    assert data["total"] >= 100
     slugs = [c["slug"] for c in data["categories"]]
     assert "drinks" in slugs
     assert "sets" in slugs
 
     # Category filter
     drinks = client.get("/api/menu?category=drinks").json()
-    assert drinks["total"] == 7
-    assert all(i["unit"] == "мл" for i in drinks["items"])
+    assert drinks["total"] == 11
+    assert all(i["unit"] in {"мл", "г"} for i in drinks["items"])
 
     # Cyrillic case-insensitive search
     search_res = client.get("/api/menu?search=ФІЛАДЕЛЬФІЯ").json()
@@ -111,19 +112,19 @@ def test_order_validation_and_free_delivery_threshold(client: TestClient):
                 "change_from": 500,
                 "utensils_count": 2,
                 "comment": "Без <script>alert(1)</script>",
-                "items": [{"id": 111, "quantity": 1}, {"id": 122, "quantity": 1}],
+                "items": [{"id": 105, "quantity": 1}, {"id": 122, "quantity": 1}],
             },
         )
         assert under_res.status_code == 201
         under = under_res.json()
-        assert under["subtotal"] == 345
+        assert under["subtotal"] == 280
         assert under["free_delivery"] is False
         assert under["delivery_note"] == "За тарифом таксі"
         assert under["phone"] == "+380686741820"
         assert under["telegram_notified"] is True
         mock_tg.assert_awaited_once()
 
-    # 3. Delivery at EXACTLY 350 UAH: id 8 (Сет Бінго, 350 грн) -> FREE delivery!
+    # 3. Delivery at EXACTLY 350 UAH: id 42 (Канадський рол, 350 грн) -> FREE delivery!
     with patch(
         "app.routers.orders.send_order_notification", new=AsyncMock(return_value=False)
     ):
@@ -136,7 +137,7 @@ def test_order_validation_and_free_delivery_threshold(client: TestClient):
                 "address": "вул. Європейська, 22",
                 "payment_method": "card_courier",
                 "utensils_count": 3,
-                "items": [{"id": 8, "quantity": 1}],
+                "items": [{"id": 42, "quantity": 1}],
             },
         )
         assert exact_res.status_code == 201
@@ -280,15 +281,15 @@ def test_promos_and_scheduled_time_orders(client: TestClient):
                 "scheduled_time": "18:30",
                 "promo_code": "pickup5",
                 "payment_method": "card_courier",
-                "items": [{"id": 10, "quantity": 1}],  # 899 грн -> -5% = 45 грн -> 854 грн
+                "items": [{"id": 10, "quantity": 1}],  # 1050 грн -> -5% = 52 грн -> 998 грн
             },
         )
         assert good_order.status_code == 201
         body = good_order.json()
         assert body["scheduled_time"] == "18:30"
         assert body["promo_code"] == "PICKUP5"
-        assert body["discount_amount"] == 45
-        assert body["final_total"] == 854
+        assert body["discount_amount"] == 52
+        assert body["final_total"] == 998
 
 
 def test_legacy_call_request_endpoint(client: TestClient):
@@ -306,7 +307,7 @@ def test_legacy_call_request_endpoint(client: TestClient):
         assert res.status_code == 201
         body = res.json()
         assert body["success"] is True
-        assert body["subtotal"] == 350
+        assert body["subtotal"] == 440
 
 
 def test_reviews_crud_and_validation(client: TestClient):

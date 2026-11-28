@@ -238,14 +238,27 @@ class ReviewsListResponse(BaseModel):
 # ===========================
 VALID_CATEGORIES = (
     "sets",
-    "rolls",
     "philadelfii",
+    "rolls",
+    "maki",
     "hot",
+    "burgers",
     "sushi",
     "soupes-salades",
     "drinks",
-    "extra",
 )
+
+CategoryLiteral = Literal[
+    "sets",
+    "philadelfii",
+    "rolls",
+    "maki",
+    "hot",
+    "burgers",
+    "sushi",
+    "soupes-salades",
+    "drinks",
+]
 
 OrderStatusLiteral = Literal[
     "new",
@@ -276,16 +289,7 @@ def _validate_safe_image_path(path: str) -> str:
 
 
 class AdminMenuItemCreateIn(BaseModel):
-    category: Literal[
-        "sets",
-        "rolls",
-        "philadelfii",
-        "hot",
-        "sushi",
-        "soupes-salades",
-        "drinks",
-        "extra",
-    ]
+    category: CategoryLiteral
     name: str = Field(..., min_length=2, max_length=120)
     description: str = Field(default="", max_length=500)
     price: int = Field(..., ge=1, le=50000)
@@ -309,18 +313,7 @@ class AdminMenuItemCreateIn(BaseModel):
 
 
 class AdminMenuItemUpdateIn(BaseModel):
-    category: Optional[
-        Literal[
-            "sets",
-            "rolls",
-            "philadelfii",
-            "hot",
-            "sushi",
-            "soupes-salades",
-            "drinks",
-            "extra",
-        ]
-    ] = None
+    category: Optional[CategoryLiteral] = None
     name: Optional[str] = Field(default=None, min_length=2, max_length=120)
     description: Optional[str] = Field(default=None, max_length=500)
     price: Optional[int] = Field(default=None, ge=1, le=50000)

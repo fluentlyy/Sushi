@@ -94,11 +94,12 @@ def get_settings() -> Settings:
 
 CATEGORY_META: dict[str, dict[str, object]] = {
     "sets": {"label": "Сети", "order": 1},
-    "rolls": {"label": "Роли", "order": 2},
-    "philadelfii": {"label": "Філадельфії", "order": 3},
-    "hot": {"label": "Гарячі роли", "order": 4},
-    "sushi": {"label": "Суші", "order": 5},
-    "soupes-salades": {"label": "Гаряче та салати", "order": 6},
-    "drinks": {"label": "Напої", "order": 7},
-    "extra": {"label": "Доповнення", "order": 8},
+    "philadelfii": {"label": "Філадельфії та Дракони", "order": 2},
+    "rolls": {"label": "Роли", "order": 3},
+    "maki": {"label": "Макі та Футо-макі", "order": 4},
+    "hot": {"label": "Гарячі та запечені", "order": 5},
+    "burgers": {"label": "Бургери, хот-доги та шоти", "order": 6},
+    "sushi": {"label": "Суші та Інарі", "order": 7},
+    "soupes-salades": {"label": "Закуски, супи та салати", "order": 8},
+    "drinks": {"label": "Напої та доповнення", "order": 9},
 }

@@ -29,13 +29,14 @@ async function loadCatalog() {
     const raw = await res.json();
     const labelMap = {
       sets: "Сети",
+      philadelfii: "Філадельфії та Дракони",
       rolls: "Роли",
-      philadelfii: "Філадельфії",
-      hot: "Гарячі роли",
-      sushi: "Суші",
-      "soupes-salades": "Гаряче та салати",
-      drinks: "Напої",
-      extra: "Доповнення",
+      maki: "Макі та Футо-макі",
+      hot: "Гарячі та запечені",
+      burgers: "Бургери, хот-доги та шоти",
+      sushi: "Суші та Інарі",
+      "soupes-salades": "Закуски, супи та салати",
+      drinks: "Напої та доповнення",
     };
     const items = [];
     const categories = [];

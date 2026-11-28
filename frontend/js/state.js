@@ -123,8 +123,14 @@ function notifyFavorites() {
 
 export function syncCartWithCatalog(catalogItems) {
   store.allItems = catalogItems;
-  store.extraItems = catalogItems.filter((item) => item.category === "extra");
-  store.drinkItems = catalogItems.filter((item) => item.category === "drinks");
+  const isSauceOrExtra = (item) =>
+    item.category === "extra" ||
+    (item.category === "drinks" &&
+      /(імбир|васабі|соус)/i.test(item.name || ""));
+  store.extraItems = catalogItems.filter(isSauceOrExtra);
+  store.drinkItems = catalogItems.filter(
+    (item) => item.category === "drinks" && !isSauceOrExtra(item)
+  );
 
   const byId = new Map(catalogItems.map((item) => [item.id, item]));
   let changed = false;
