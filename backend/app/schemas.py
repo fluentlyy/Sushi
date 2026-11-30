@@ -63,7 +63,7 @@ class OrderCreateIn(BaseModel):
     delivery_type: Literal["delivery", "pickup"] = "delivery"
     address: Optional[str] = Field(default=None, max_length=250)
     scheduled_time: Optional[str] = Field(default=None, max_length=20)
-    payment_method: Literal["cash", "card_courier"] = "cash"
+    payment_method: Literal["cash", "card_online"] = "cash"
     change_from: Optional[int] = Field(default=None, ge=1, le=100000)
     utensils_count: int = Field(default=1, ge=0, le=20)
     promo_code: Optional[str] = Field(default=None, max_length=24)
@@ -136,6 +136,24 @@ class OrderItemOut(BaseModel):
     line_total: int
 
 
+class PaymentWidgetData(BaseModel):
+    mode: Literal["liqpay", "mock"]
+    order_number: str
+    amount: int
+    currency: str = "UAH"
+    description: str
+    data: Optional[str] = None
+    signature: Optional[str] = None
+    checkout_url: Optional[str] = None
+    sandbox: bool = False
+
+
+class MockPaymentActionIn(BaseModel):
+    order_number: str = Field(..., min_length=4, max_length=40)
+    phone_last4: str = Field(..., min_length=4, max_length=4, pattern=r"^\d{4}$")
+    outcome: Literal["success", "failure"] = "success"
+
+
 class OrderResponse(BaseModel):
     order_number: str
     status: str
@@ -145,6 +163,10 @@ class OrderResponse(BaseModel):
     address: Optional[str]
     scheduled_time: Optional[str] = None
     payment_method: str
+    payment_status: str = "unpaid"
+    payment_status_label: str = "Оплата при отриманні"
+    paid_at: Optional[str] = None
+    payment: Optional[PaymentWidgetData] = None
     change_from: Optional[int]
     utensils_count: int
     comment: Optional[str]
@@ -165,6 +187,10 @@ class OrderStatusResponse(BaseModel):
     status_label: str
     delivery_type: str
     scheduled_time: Optional[str] = None
+    payment_method: str = "cash"
+    payment_status: str = "unpaid"
+    payment_status_label: str = "Оплата при отриманні"
+    paid_at: Optional[str] = None
     subtotal: int
     promo_code: Optional[str] = None
     discount_amount: int = 0
@@ -360,6 +386,11 @@ class AdminOrderOut(BaseModel):
     address: Optional[str]
     scheduled_time: Optional[str] = None
     payment_method: str
+    payment_status: str = "unpaid"
+    payment_status_label: str = "Оплата при отриманні"
+    payment_provider: Optional[str] = None
+    payment_transaction_id: Optional[str] = None
+    paid_at: Optional[str] = None
     change_from: Optional[int]
     utensils_count: int
     comment: Optional[str]

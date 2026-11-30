@@ -18,9 +18,11 @@ from app.schemas import (
     OrderItemOut,
     OrderResponse,
     OrderStatusResponse,
+    PaymentWidgetData,
     PromoValidateIn,
     PromoValidateOut,
 )
+from app.services.payments import build_payment_widget_data, payment_status_label
 from app.services.telegram import send_order_notification
 
 router = APIRouter(prefix="/api", tags=["orders"])
@@ -211,14 +213,29 @@ async def _create_and_notify_order(payload: OrderCreateIn) -> OrderResponse:
         created_at = datetime.now(timezone.utc).isoformat()
         order_number = _generate_order_number()
 
+        payment_widget: PaymentWidgetData | None = None
+        if payload.payment_method == "card_online":
+            payment_widget = build_payment_widget_data(
+                order_number=order_number,
+                amount=final_total,
+                description=f"Замовлення {order_number} — Sushi Bar Berdichev",
+                settings=settings,
+            )
+            payment_status = "pending"
+            payment_provider = payment_widget.mode
+        else:
+            payment_status = "unpaid"
+            payment_provider = None
+
         cursor = conn.execute(
             """
             INSERT INTO orders (
                 order_number, customer_name, phone, delivery_type, address,
-                scheduled_time, payment_method, change_from, utensils_count, comment,
+                scheduled_time, payment_method, payment_status, payment_provider,
+                change_from, utensils_count, comment,
                 subtotal, promo_code, discount_amount, final_total,
                 free_delivery, delivery_note, status, telegram_sent, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 0, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 0, ?)
             """,
             (
                 order_number,
@@ -228,6 +245,8 @@ async def _create_and_notify_order(payload: OrderCreateIn) -> OrderResponse:
                 payload.address,
                 payload.scheduled_time,
                 payload.payment_method,
+                payment_status,
+                payment_provider,
                 payload.change_from,
                 payload.utensils_count,
                 payload.comment,
@@ -270,6 +289,10 @@ async def _create_and_notify_order(payload: OrderCreateIn) -> OrderResponse:
         address=payload.address,
         scheduled_time=payload.scheduled_time,
         payment_method=payload.payment_method,
+        payment_status=payment_status,
+        payment_status_label=payment_status_label(payment_status),
+        paid_at=None,
+        payment=payment_widget,
         change_from=payload.change_from,
         utensils_count=payload.utensils_count,
         comment=payload.comment,
@@ -284,14 +307,16 @@ async def _create_and_notify_order(payload: OrderCreateIn) -> OrderResponse:
         items=computed_items,
     )
 
-    telegram_ok = await send_order_notification(order_resp)
-    if telegram_ok:
-        with get_db() as conn:
-            conn.execute(
-                "UPDATE orders SET telegram_sent = 1 WHERE order_number = ?",
-                (order_number,),
-            )
-        order_resp.telegram_notified = True
+    # For cash orders notify Telegram immediately; for online card orders notify only after payment is confirmed.
+    if payload.payment_method != "card_online":
+        telegram_ok = await send_order_notification(order_resp)
+        if telegram_ok:
+            with get_db() as conn:
+                conn.execute(
+                    "UPDATE orders SET telegram_sent = 1 WHERE order_number = ?",
+                    (order_number,),
+                )
+            order_resp.telegram_notified = True
 
     return order_resp
 
@@ -315,6 +340,7 @@ def lookup_order_status(
         order_row = conn.execute(
             """
             SELECT id, order_number, phone, delivery_type, scheduled_time,
+                   payment_method, payment_status, paid_at,
                    subtotal, promo_code, discount_amount, final_total,
                    free_delivery, delivery_note, status, created_at
             FROM orders
@@ -341,6 +367,7 @@ def lookup_order_status(
     subtotal_val = int(order_row["subtotal"])
     discount_val = int(order_row["discount_amount"] or 0)
     final_val = int(order_row["final_total"] or max(0, subtotal_val - discount_val))
+    p_status = str(order_row["payment_status"] or "unpaid")
 
     return OrderStatusResponse(
         order_number=order_row["order_number"],
@@ -348,6 +375,10 @@ def lookup_order_status(
         status_label=STATUS_LABELS.get(order_row["status"], order_row["status"]),
         delivery_type=order_row["delivery_type"],
         scheduled_time=order_row["scheduled_time"],
+        payment_method=order_row["payment_method"],
+        payment_status=p_status,
+        payment_status_label=payment_status_label(p_status),
+        paid_at=order_row["paid_at"],
         subtotal=subtotal_val,
         promo_code=order_row["promo_code"],
         discount_amount=discount_val,

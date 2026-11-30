@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.database import get_db, init_db
 from app.middleware import SecurityAndCacheMiddleware
-from app.routers import admin, menu, orders, reviews
+from app.routers import admin, menu, orders, payments, reviews
 
 logging.basicConfig(
     level=logging.INFO,
@@ -52,6 +52,7 @@ def create_app() -> FastAPI:
 
     application.include_router(menu.router)
     application.include_router(orders.router)
+    application.include_router(payments.router)
     application.include_router(reviews.router)
     application.include_router(admin.router)
 
@@ -65,6 +66,8 @@ def create_app() -> FastAPI:
                 "service": "sushi-bar-berdichev",
                 "menu_items": menu_count,
                 "telegram_configured": settings.telegram_enabled,
+                "liqpay_configured": settings.liqpay_configured,
+                "payment_mock_mode": settings.payment_mock_mode,
             }
         )
 

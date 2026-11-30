@@ -588,7 +588,9 @@ function printKitchenTicket(order) {
   const payLine =
     order.payment_method === "cash"
       ? `Готівка${order.change_from ? ` (решта з ${order.change_from} грн)` : ""}`
-      : "Карткою кур'єру";
+      : order.payment_method === "card_online"
+        ? `Карткою онлайн (${escapeHtml(order.payment_status_label || order.payment_status || "очікує оплати")})`
+        : "Карткою кур'єру";
 
   const rowsHtml = order.items
     .map(
@@ -690,7 +692,18 @@ function renderOrdersList() {
       const paymentLine =
         order.payment_method === "cash"
           ? `💵 Готівка${order.change_from ? ` (решта з ${order.change_from} ₴)` : ""}`
-          : "💳 Карткою кур'єру";
+          : order.payment_method === "card_online"
+            ? `💳 Карткою онлайн • ${escapeHtml(order.payment_status_label || "")}`
+            : "💳 Карткою кур'єру";
+
+      const paymentStatusBadge =
+        order.payment_method === "card_online"
+          ? order.payment_status === "paid"
+            ? '<span class="badge badge--new" style="margin-left:6px;background:rgba(46,204,113,0.18);color:#2ecc71;border-color:rgba(46,204,113,0.4)">✓ Оплачено онлайн</span>'
+            : order.payment_status === "failed"
+              ? '<span class="badge badge--category" style="margin-left:6px;background:rgba(231,76,60,0.16);color:#ff6b6b;border-color:rgba(231,76,60,0.4)">✕ Помилка оплати</span>'
+              : '<span class="badge badge--category" style="margin-left:6px;background:rgba(241,196,15,0.16);color:#f1c40f;border-color:rgba(241,196,15,0.4)">⏳ Очікує оплати</span>'
+          : "";
 
       return `
         <article class="order-card" data-order-code="${escapeHtml(order.order_number)}">
@@ -699,6 +712,7 @@ function renderOrdersList() {
               <span class="order-card__code">${escapeHtml(order.order_number)}</span>
               <span style="margin-left:8px;font-size:0.8rem;color:var(--text-muted)">${escapeHtml(formatDate(order.created_at))}</span>
               ${timeBadge}
+              ${paymentStatusBadge}
               ${order.telegram_sent ? '<span class="badge badge--category" style="margin-left:6px">TG ✓</span>' : ""}
             </div>
             <div style="display:flex;align-items:center;gap:8px">

@@ -92,6 +92,25 @@ export async function lookupOrder(orderNumber, phoneLast4) {
   });
 }
 
+export async function confirmMockPayment(orderNumber, phoneLast4, outcome = "success") {
+  return request("/api/payments/mock/confirm", {
+    method: "POST",
+    body: JSON.stringify({
+      order_number: orderNumber.trim().toUpperCase(),
+      phone_last4: phoneLast4.trim(),
+      outcome,
+    }),
+  });
+}
+
+export async function fetchPaymentSession(orderNumber, phoneLast4) {
+  const code = encodeURIComponent(orderNumber.trim().toUpperCase());
+  const digits = encodeURIComponent(phoneLast4.trim());
+  return request(`/api/payments/session/${code}?phone_last4=${digits}`, {
+    method: "GET",
+  });
+}
+
 export async function fetchReviews() {
   return request("/api/reviews", { method: "GET" });
 }

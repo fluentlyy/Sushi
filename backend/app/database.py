@@ -59,7 +59,11 @@ CREATE TABLE IF NOT EXISTS orders (
     delivery_type TEXT NOT NULL CHECK(delivery_type IN ('delivery', 'pickup')),
     address TEXT,
     scheduled_time TEXT,
-    payment_method TEXT NOT NULL CHECK(payment_method IN ('cash', 'card_courier')),
+    payment_method TEXT NOT NULL CHECK(payment_method IN ('cash', 'card_online', 'card_courier')),
+    payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid', 'pending', 'paid', 'failed', 'refunded')),
+    payment_provider TEXT,
+    payment_transaction_id TEXT,
+    paid_at TEXT,
     change_from INTEGER,
     utensils_count INTEGER NOT NULL DEFAULT 1,
     comment TEXT,
@@ -125,7 +129,7 @@ def get_db(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
 
 
 def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
-    """Safely upgrade pre-existing orders tables with v2.1 columns."""
+    """Safely upgrade pre-existing orders tables with v2.1+ and online payment columns."""
     existing_cols = {
         row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()
     }
@@ -140,10 +144,87 @@ def _migrate_orders_columns(conn: sqlite3.Connection) -> None:
             "final_total",
             "ALTER TABLE orders ADD COLUMN final_total INTEGER NOT NULL DEFAULT 0",
         ),
+        (
+            "payment_status",
+            "ALTER TABLE orders ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'unpaid'",
+        ),
+        ("payment_provider", "ALTER TABLE orders ADD COLUMN payment_provider TEXT"),
+        (
+            "payment_transaction_id",
+            "ALTER TABLE orders ADD COLUMN payment_transaction_id TEXT",
+        ),
+        ("paid_at", "ALTER TABLE orders ADD COLUMN paid_at TEXT"),
     ]
     for col_name, ddl in migrations:
         if col_name not in existing_cols:
             conn.execute(ddl)
+
+    # Upgrade legacy CHECK(payment_method IN ('cash', 'card_courier')) constraint so 'card_online' is allowed.
+    table_sql_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'orders'"
+    ).fetchone()
+    table_sql = str(table_sql_row["sql"] or "") if table_sql_row else ""
+    if table_sql and "'card_online'" not in table_sql:
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        conn.execute(
+            """
+            CREATE TABLE orders_migrated (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_number TEXT UNIQUE NOT NULL,
+                customer_name TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                delivery_type TEXT NOT NULL CHECK(delivery_type IN ('delivery', 'pickup')),
+                address TEXT,
+                scheduled_time TEXT,
+                payment_method TEXT NOT NULL CHECK(payment_method IN ('cash', 'card_online', 'card_courier')),
+                payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid', 'pending', 'paid', 'failed', 'refunded')),
+                payment_provider TEXT,
+                payment_transaction_id TEXT,
+                paid_at TEXT,
+                change_from INTEGER,
+                utensils_count INTEGER NOT NULL DEFAULT 1,
+                comment TEXT,
+                subtotal INTEGER NOT NULL CHECK(subtotal >= 0),
+                promo_code TEXT,
+                discount_amount INTEGER NOT NULL DEFAULT 0,
+                final_total INTEGER NOT NULL DEFAULT 0,
+                free_delivery INTEGER NOT NULL DEFAULT 0,
+                delivery_note TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'new',
+                telegram_sent INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO orders_migrated (
+                id, order_number, customer_name, phone, delivery_type, address,
+                scheduled_time, payment_method, payment_status, payment_provider,
+                payment_transaction_id, paid_at, change_from, utensils_count, comment,
+                subtotal, promo_code, discount_amount, final_total, free_delivery,
+                delivery_note, status, telegram_sent, created_at
+            )
+            SELECT
+                id, order_number, customer_name, phone, delivery_type, address,
+                scheduled_time, payment_method, payment_status, payment_provider,
+                payment_transaction_id, paid_at, change_from, utensils_count, comment,
+                subtotal, promo_code, discount_amount, final_total, free_delivery,
+                delivery_note, status, telegram_sent, created_at
+            FROM orders
+            """
+        )
+        conn.execute("DROP TABLE orders")
+        conn.execute("ALTER TABLE orders_migrated RENAME TO orders")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_orders_number ON orders(order_number)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC)"
+        )
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = ON;")
 
     conn.execute(
         "UPDATE orders SET final_total = subtotal WHERE final_total = 0 AND discount_amount = 0"

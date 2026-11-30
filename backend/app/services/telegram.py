@@ -31,6 +31,11 @@ def format_order_telegram_html(order: OrderResponse) -> str:
         payment_label = "💵 Готівка"
         if order.change_from:
             payment_label += f" (решта з {order.change_from} грн)"
+    elif order.payment_method == "card_online":
+        if order.payment_status == "paid":
+            payment_label = "💳 Карткою онлайн — ✅ ОПЛАЧЕНО"
+        else:
+            payment_label = "💳 Карткою онлайн (⏳ очікує оплати)"
     else:
         payment_label = "💳 Карткою кур'єру"
 

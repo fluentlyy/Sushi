@@ -2239,6 +2239,16 @@ body.no-scroll {
   font-size: 1.75rem;
 }
 
+.order-receipt__icon--warn {
+  background: rgba(241, 196, 15, 0.16);
+  color: #f1c40f;
+}
+
+.order-receipt__icon--error {
+  background: rgba(231, 76, 60, 0.16);
+  color: var(--danger);
+}
+
 .order-receipt__code {
   font-family: monospace;
   font-size: 1.18rem;
@@ -2248,6 +2258,92 @@ body.no-scroll {
   background: var(--bg-card);
   border: 1px solid var(--border-accent);
   color: var(--gold);
+}
+
+/* Online Payment Step (LiqPay & Sandbox Mock) */
+.payment-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.payment-panel__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.payment-panel__amount {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.payment-sandbox-banner {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(241, 196, 15, 0.12);
+  border: 1px dashed rgba(241, 196, 15, 0.45);
+  color: #f6d55c;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.payment-liqpay-embed {
+  min-height: 360px;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.mock-card-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-accent);
+}
+
+.mock-card-box__brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.payment-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.payment-status-pill--paid {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.payment-status-pill--pending {
+  background: rgba(241, 196, 15, 0.16);
+  color: #f1c40f;
+}
+
+.payment-status-pill--failed {
+  background: rgba(231, 76, 60, 0.16);
+  color: var(--danger);
 }
 
 /* Floating Actions & Toast Stack */

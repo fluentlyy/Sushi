@@ -4,7 +4,7 @@
  */
 
 export const MIN_ORDER_AMOUNT = 150;
-export const FREE_DELIVERY_THRESHOLD = 350;
+export const FREE_DELIVERY_THRESHOLD = 500;
 
 const CART_STORAGE_KEY = "sushibar_cart_v2";
 const LEGACY_CART_KEY = "cart";

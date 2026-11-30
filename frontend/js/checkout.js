@@ -3,7 +3,13 @@
  * remembered customer profile, server receipt) & Order Status Lookup.
  */
 
-import { lookupOrder, submitOrder, validatePromoCode } from "./api.js";
+import {
+  confirmMockPayment,
+  fetchPaymentSession,
+  lookupOrder,
+  submitOrder,
+  validatePromoCode,
+} from "./api.js";
 import { openCartDrawer } from "./cart.js";
 import { renderRepeatOrderBanner } from "./menu.js";
 import {
@@ -145,7 +151,7 @@ export function openCheckoutModal() {
         <span class="form-label">Спосіб оплати</span>
         <div class="segmented" role="group" aria-label="Спосіб оплати">
           <button type="button" class="segmented__btn is-active" data-payment="cash">💵 Готівка</button>
-          <button type="button" class="segmented__btn" data-payment="card_courier">💳 Карткою</button>
+          <button type="button" class="segmented__btn" data-payment="card_online">💳 Карткою онлайн</button>
         </div>
       </div>
 
@@ -233,6 +239,15 @@ export function openCheckoutModal() {
   const errorEl = document.getElementById("checkoutError");
   const submitBtn = document.getElementById("checkoutSubmitBtn");
 
+  function updateSubmitButtonLabel() {
+    if (!submitBtn || submitBtn.disabled) return;
+    const { finalTotal } = getCartStats();
+    submitBtn.textContent =
+      paymentMethod === "card_online"
+        ? `Перейти до оплати • ${formatPrice(finalTotal)}`
+        : "Підтвердити замовлення";
+  }
+
   function refreshTotalsBox() {
     if (!totalsBox) return;
     const { count, subtotal, discountAmount, finalTotal } = getCartStats();
@@ -269,6 +284,7 @@ export function openCheckoutModal() {
         <span>${formatPrice(finalTotal)}</span>
       </div>
     `;
+    updateSubmitButtonLabel();
   }
 
   async function tryApplyPromoCode(codeRaw, { silent = false } = {}) {
@@ -343,6 +359,7 @@ export function openCheckoutModal() {
         b.classList.toggle("is-active", b === btn);
       });
       if (changeWrap) changeWrap.hidden = paymentMethod !== "cash";
+      updateSubmitButtonLabel();
     });
   });
 
@@ -429,13 +446,20 @@ export function openCheckoutModal() {
       saveLastOrder(order);
       clearCart();
       renderRepeatOrderBanner();
-      renderOrderReceipt(order);
-      showToast(`Замовлення ${order.order_number} прийнято!`, "success", 4000);
+      const phoneLast4 = String(order.phone || "").replace(/\D/g, "").slice(-4);
+
+      if (order.payment_method === "card_online" && order.payment) {
+        renderOnlinePaymentStep(order, order.payment, phoneLast4);
+        showToast(`Замовлення ${order.order_number} створено. Завершіть оплату.`, "info", 4000);
+      } else {
+        renderOrderReceipt(order, phoneLast4);
+        showToast(`Замовлення ${order.order_number} прийнято!`, "success", 4000);
+      }
     } catch (err) {
       showFormError(err.message || "Не вдалося оформити замовлення. Спробуйте ще раз.");
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = "Підтвердити замовлення";
+        updateSubmitButtonLabel();
       }
     }
   });
@@ -450,14 +474,273 @@ export function openCheckoutModal() {
   openOverlay("checkoutModal");
 }
 
-function renderOrderReceipt(order) {
+let liqpaySdkPromise = null;
+
+function loadLiqPaySdk() {
+  if (window.LiqPayCheckout) return Promise.resolve(window.LiqPayCheckout);
+  if (liqpaySdkPromise) return liqpaySdkPromise;
+
+  liqpaySdkPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://static.liqpay.ua/libjs/checkout.js";
+    script.async = true;
+    script.onload = () => {
+      if (window.LiqPayCheckout) {
+        resolve(window.LiqPayCheckout);
+      } else {
+        reject(new Error("LiqPay SDK не ініціалізовано"));
+      }
+    };
+    script.onerror = () => reject(new Error("Не вдалося завантажити LiqPay SDK"));
+    document.head.appendChild(script);
+  });
+  return liqpaySdkPromise;
+}
+
+function renderPaymentStatusPill(paymentMethod, paymentStatus, label) {
+  if (paymentMethod !== "card_online") return "";
+  const cls =
+    paymentStatus === "paid"
+      ? "payment-status-pill--paid"
+      : paymentStatus === "failed"
+        ? "payment-status-pill--failed"
+        : "payment-status-pill--pending";
+  const icon =
+    paymentStatus === "paid" ? "✓" : paymentStatus === "failed" ? "✕" : "⏳";
+  return `<span class="payment-status-pill ${cls}">${icon} ${escapeHtml(label || paymentStatus)}</span>`;
+}
+
+function renderOnlinePaymentStep(order, paymentData, phoneLast4) {
   const body = document.getElementById("checkoutModalBody");
   const title = document.getElementById("checkoutModalTitle");
   if (!body) return;
 
-  if (title) title.textContent = "Замовлення прийнято";
+  if (title) title.textContent = "Онлайн-оплата замовлення";
+  openOverlay("checkoutModal");
 
-  const itemsHtml = order.items
+  const amount = paymentData.amount ?? order.final_total;
+  const orderNumber = order.order_number;
+
+  if (paymentData.mode === "mock") {
+    body.innerHTML = `
+      <div class="payment-panel">
+        <div class="payment-panel__header">
+          <div>
+            <div style="font-size:0.8rem;color:var(--text-secondary)">Замовлення</div>
+            <strong style="font-family:monospace;color:var(--gold)">${escapeHtml(orderNumber)}</strong>
+          </div>
+          <div class="payment-panel__amount">${formatPrice(amount)}</div>
+        </div>
+
+        <div class="payment-sandbox-banner">
+          🧪 <strong>Тестовий режим (LiqPay Sandbox Simulator)</strong><br />
+          Реальні кошти не списуються. Додайте ключі <code>LIQPAY_PUBLIC_KEY</code> та <code>LIQPAY_PRIVATE_KEY</code> у <code>.env</code>, щоб увімкнути справжній віджет LiqPay.
+        </div>
+
+        <div class="mock-card-box">
+          <div class="mock-card-box__brand">
+            <span>💳 Банківська картка (Тест)</span>
+            <strong>Visa / Mastercard</strong>
+          </div>
+
+          <div class="form-field">
+            <label for="mockCardNumber" class="form-label">Номер картки</label>
+            <input type="text" id="mockCardNumber" class="form-input" value="4242 4242 4242 4242" maxlength="19" autocomplete="off" />
+          </div>
+
+          <div class="checkout-row">
+            <div class="form-field">
+              <label for="mockCardExp" class="form-label">Термін дії</label>
+              <input type="text" id="mockCardExp" class="form-input" value="12/28" maxlength="5" autocomplete="off" />
+            </div>
+            <div class="form-field">
+              <label for="mockCardCvv" class="form-label">CVV2</label>
+              <input type="password" id="mockCardCvv" class="form-input" value="123" maxlength="3" autocomplete="off" />
+            </div>
+          </div>
+        </div>
+
+        <p class="form-error" id="mockPaymentError" hidden></p>
+
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <button type="button" class="btn btn--primary btn--full" id="mockPaySuccessBtn">
+            💳 Оплатити ${formatPrice(amount)} (Успішна оплата)
+          </button>
+          <button type="button" class="btn btn--secondary btn--full" id="mockPayFailBtn">
+            ✕ Симулювати помилку оплати
+          </button>
+          <button type="button" class="btn btn--ghost btn--full" id="mockPayLaterBtn">
+            Закрити (оплатити пізніше)
+          </button>
+        </div>
+      </div>
+    `;
+
+    const successBtn = document.getElementById("mockPaySuccessBtn");
+    const failBtn = document.getElementById("mockPayFailBtn");
+    const errEl = document.getElementById("mockPaymentError");
+
+    async function runMock(outcome) {
+      if (errEl) errEl.hidden = true;
+      if (successBtn) successBtn.disabled = true;
+      if (failBtn) failBtn.disabled = true;
+      if (successBtn && outcome === "success") {
+        successBtn.textContent = "Обробка платежу...";
+      }
+      try {
+        const updatedOrder = await confirmMockPayment(orderNumber, phoneLast4, outcome);
+        renderOrderReceipt(updatedOrder, phoneLast4);
+        if (outcome === "success") {
+          showToast(`Замовлення ${orderNumber} успішно оплачено!`, "success", 4500);
+        } else {
+          showToast("Оплату відхилено (тестова симуляція).", "error", 4000);
+        }
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || "Помилка обробки платежу.";
+          errEl.hidden = false;
+        }
+        if (successBtn) {
+          successBtn.disabled = false;
+          successBtn.textContent = `💳 Оплатити ${formatPrice(amount)} (Успішна оплата)`;
+        }
+        if (failBtn) failBtn.disabled = false;
+      }
+    }
+
+    successBtn?.addEventListener("click", () => runMock("success"));
+    failBtn?.addEventListener("click", () => runMock("failure"));
+    document.getElementById("mockPayLaterBtn")?.addEventListener("click", () => {
+      renderOrderReceipt(order, phoneLast4);
+    });
+    return;
+  }
+
+  // Real LiqPay Embedded Checkout Widget + Fallback Redirect Form
+  body.innerHTML = `
+    <div class="payment-panel">
+      <div class="payment-panel__header">
+        <div>
+          <div style="font-size:0.8rem;color:var(--text-secondary)">Замовлення</div>
+          <strong style="font-family:monospace;color:var(--gold)">${escapeHtml(orderNumber)}</strong>
+        </div>
+        <div class="payment-panel__amount">${formatPrice(amount)}</div>
+      </div>
+
+      ${
+        paymentData.sandbox
+          ? `<div class="payment-sandbox-banner">🧪 LiqPay працює у тестовому режимі (Sandbox).</div>`
+          : ""
+      }
+
+      <div id="liqpayEmbedContainer" class="payment-liqpay-embed">
+        <div style="padding:32px;text-align:center;color:#555;font-size:0.9rem">
+          Завантажуємо платіжну форму LiqPay...
+        </div>
+      </div>
+
+      <form method="POST" action="${escapeHtml(paymentData.checkout_url || "https://www.liqpay.ua/api/3/checkout")}" target="_blank" rel="noopener">
+        <input type="hidden" name="data" value="${escapeHtml(paymentData.data || "")}" />
+        <input type="hidden" name="signature" value="${escapeHtml(paymentData.signature || "")}" />
+        <button type="submit" class="btn btn--secondary btn--full">
+          Відкрити сторінку оплати LiqPay у новій вкладці ↗
+        </button>
+      </form>
+
+      <button type="button" class="btn btn--ghost btn--full" id="liqpayCheckStatusBtn">
+        Я вже оплатив — перевірити статус
+      </button>
+    </div>
+  `;
+
+  async function refreshStatusFromServer() {
+    try {
+      const statusData = await lookupOrder(orderNumber, phoneLast4);
+      const merged = { ...order, ...statusData };
+      if (statusData.payment_status === "paid") {
+        renderOrderReceipt(merged, phoneLast4);
+        showToast(`Оплату за ${orderNumber} підтверджено!`, "success", 4500);
+      } else if (statusData.payment_status === "failed") {
+        renderOrderReceipt(merged, phoneLast4);
+        showToast("Оплату не підтверджено. Ви можете спробувати ще раз.", "error", 4500);
+      } else {
+        showToast("Платіж ще обробляється. Перевірте за кілька секунд.", "info", 3500);
+      }
+    } catch (err) {
+      showToast(err.message || "Не вдалося перевірити статус оплати", "error");
+    }
+  }
+
+  document
+    .getElementById("liqpayCheckStatusBtn")
+    ?.addEventListener("click", refreshStatusFromServer);
+
+  loadLiqPaySdk()
+    .then((LiqPayCheckout) => {
+      const container = document.getElementById("liqpayEmbedContainer");
+      if (!container) return;
+      container.innerHTML = "";
+      LiqPayCheckout.init({
+        data: paymentData.data,
+        signature: paymentData.signature,
+        embedTo: "#liqpayEmbedContainer",
+        language: "uk",
+        mode: "embed",
+      })
+        .on("liqpay.callback", (lpData) => {
+          const st = String(lpData?.status || "").toLowerCase();
+          if (st === "success" || st === "sandbox") {
+            setTimeout(() => refreshStatusFromServer(), 600);
+          } else if (st === "failure" || st === "error" || st === "reversed") {
+            renderOrderReceipt(
+              {
+                ...order,
+                payment_status: "failed",
+                payment_status_label: "Помилка оплати",
+              },
+              phoneLast4
+            );
+            showToast("Оплату відхилено. Спробуйте ще раз.", "error", 4500);
+          }
+        })
+        .on("liqpay.close", () => {
+          refreshStatusFromServer();
+        });
+    })
+    .catch(() => {
+      const container = document.getElementById("liqpayEmbedContainer");
+      if (container) {
+        container.innerHTML = `
+          <div style="padding:28px;text-align:center;color:#333;font-size:0.9rem">
+            Не вдалося завантажити вбудований віджет LiqPay.<br/>
+            Натисніть кнопку нижче, щоб оплатити на сторінці LiqPay.
+          </div>
+        `;
+      }
+    });
+}
+
+function renderOrderReceipt(order, phoneLast4 = "") {
+  const body = document.getElementById("checkoutModalBody");
+  const title = document.getElementById("checkoutModalTitle");
+  if (!body) return;
+
+  const isOnline = order.payment_method === "card_online";
+  const pStatus = order.payment_status || (isOnline ? "pending" : "unpaid");
+  const isPaid = pStatus === "paid";
+  const isFailed = pStatus === "failed";
+
+  if (title) {
+    title.textContent = isOnline
+      ? isPaid
+        ? "Замовлення оплачено!"
+        : isFailed
+          ? "Оплату не завершено"
+          : "Очікує оплати"
+      : "Замовлення прийнято";
+  }
+
+  const itemsHtml = (order.items || [])
     .map(
       (item) => `
       <div class="cart-summary-row">
@@ -472,14 +755,35 @@ function renderOrderReceipt(order) {
     ? `На ${escapeHtml(order.scheduled_time)}`
     : "Якнайшвидше (~45–60 хв)";
 
+  const iconClass = isOnline
+    ? isPaid
+      ? ""
+      : isFailed
+        ? "order-receipt__icon--error"
+        : "order-receipt__icon--warn"
+    : "";
+  const iconChar = isOnline ? (isPaid ? "✓" : isFailed ? "✕" : "⏳") : "✓";
+
+  const subtitleText = isOnline
+    ? isPaid
+      ? `Оплату отримано! Замовлення передано на кухню. За потреби зателефонуємо на <strong>${escapeHtml(order.phone || "")}</strong>.`
+      : isFailed
+        ? `Оплату не вдалося завершити. Спробуйте оплатити замовлення ще раз, щоб ми почали його готувати.`
+        : `Замовлення створено та очікує онлайн-оплати. Щойно оплата надійде, ми одразу почнемо готувати.`
+    : `Замовлення прийнято. Зателефонуємо на <strong>${escapeHtml(order.phone || "")}</strong> для підтвердження.`;
+
+  const resolvedLast4 =
+    phoneLast4 || String(order.phone || "").replace(/\D/g, "").slice(-4);
+
   body.innerHTML = `
     <div class="order-receipt">
-      <div class="order-receipt__icon" aria-hidden="true">✓</div>
+      <div class="order-receipt__icon ${iconClass}" aria-hidden="true">${iconChar}</div>
       <h3 class="product-modal__title" style="font-size:1.55rem">
-        Дякуємо, ${escapeHtml(order.customer_name)}!
+        ${isOnline && !isPaid ? "Замовлення очікує оплати" : `Дякуємо${order.customer_name ? `, ${escapeHtml(order.customer_name)}` : ""}!`}
       </h3>
+      ${renderPaymentStatusPill(order.payment_method, pStatus, order.payment_status_label)}
       <p style="color:var(--text-secondary);font-size:0.9rem">
-        Замовлення прийнято. Зателефонуємо на <strong>${escapeHtml(order.phone)}</strong> для підтвердження.
+        ${subtitleText}
       </p>
       <div class="order-receipt__code">${escapeHtml(order.order_number)}</div>
       <div class="checkout-summary" style="width:100%;text-align:left">
@@ -503,15 +807,35 @@ function renderOrderReceipt(order) {
           <span>${escapeHtml(order.delivery_note)}</span>
         </div>
         <div class="cart-summary-row cart-summary-row--total">
-          <span>До сплати:</span>
+          <span>${isPaid ? "Оплачено:" : "До сплати:"}</span>
           <span>${formatPrice(order.final_total)}</span>
         </div>
       </div>
-      <button type="button" class="btn btn--primary btn--full" id="closeReceiptBtn">
-        Чудово, повернутися на сайт
+      ${
+        isOnline && !isPaid && resolvedLast4.length === 4
+          ? `
+        <button type="button" class="btn btn--primary btn--full" id="retryPaymentBtn">
+          💳 Спробувати оплатити ще раз • ${formatPrice(order.final_total)}
+        </button>
+      `
+          : ""
+      }
+      <button type="button" class="btn ${isOnline && !isPaid ? "btn--ghost" : "btn--primary"} btn--full" id="closeReceiptBtn">
+        ${isOnline && !isPaid ? "Закрити" : "Чудово, повернутися на сайт"}
       </button>
     </div>
   `;
+
+  document
+    .getElementById("retryPaymentBtn")
+    ?.addEventListener("click", async () => {
+      try {
+        const session = await fetchPaymentSession(order.order_number, resolvedLast4);
+        renderOnlinePaymentStep(order, session, resolvedLast4);
+      } catch (err) {
+        showToast(err.message || "Не вдалося відкрити оплату", "error");
+      }
+    });
 
   document
     .getElementById("closeReceiptBtn")
@@ -554,20 +878,68 @@ export function initCheckout() {
       const timeStr = statusData.scheduled_time
         ? ` • На ${escapeHtml(statusData.scheduled_time)}`
         : "";
+      const payPill = renderPaymentStatusPill(
+        statusData.payment_method,
+        statusData.payment_status,
+        statusData.payment_status_label
+      );
+      const canRetryPay =
+        statusData.payment_method === "card_online" &&
+        statusData.payment_status !== "paid";
+
       resultEl.innerHTML = `
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:6px">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
           <strong>Замовлення ${escapeHtml(statusData.order_number)}</strong>
-          <span class="badge badge--new">${escapeHtml(statusData.status_label)}</span>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            ${payPill}
+            <span class="badge badge--new">${escapeHtml(statusData.status_label)}</span>
+          </div>
         </div>
         <div style="color:var(--text-secondary);font-size:0.86rem">
           Склад: ${list}<br />
-          До сплати: <strong>${formatPrice(statusData.final_total)}</strong> • ${escapeHtml(statusData.delivery_note)}${timeStr}
+          ${statusData.payment_status === "paid" ? "Оплачено" : "До сплати"}: <strong>${formatPrice(statusData.final_total)}</strong> • ${escapeHtml(statusData.delivery_note)}${timeStr}
         </div>
+        ${
+          canRetryPay
+            ? `<div style="margin-top:10px">
+                 <button type="button" class="btn btn--primary btn--sm" id="lookupPayNowBtn">
+                   💳 Оплатити замовлення онлайн • ${formatPrice(statusData.final_total)}
+                 </button>
+               </div>`
+            : ""
+        }
       `;
+
+      document
+        .getElementById("lookupPayNowBtn")
+        ?.addEventListener("click", async () => {
+          try {
+            const session = await fetchPaymentSession(statusData.order_number, phoneLast4);
+            renderOnlinePaymentStep(statusData, session, phoneLast4);
+          } catch (err) {
+            showToast(err.message || "Не вдалося відкрити оплату", "error");
+          }
+        });
     } catch (err) {
       resultEl.innerHTML = `<span style="color:var(--danger)">${escapeHtml(err.message)}</span>`;
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }
   });
+
+  // Handle return from LiqPay hosted redirect (?payment_order=SB-...)
+  const params = new URLSearchParams(window.location.search);
+  const returnedOrder = params.get("payment_order");
+  if (returnedOrder) {
+    const orderInput = document.getElementById("lookupOrderNumber");
+    if (orderInput) orderInput.value = returnedOrder.trim().toUpperCase();
+    showToast(
+      `Перевірте статус оплати замовлення ${returnedOrder.trim().toUpperCase()} у розділі відстеження.`,
+      "info",
+      5000
+    );
+    params.delete("payment_order");
+    const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
+    window.history.replaceState({}, "", cleanUrl);
+  }
 }

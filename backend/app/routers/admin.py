@@ -35,6 +35,7 @@ from app.auth import (
 from app.config import CATEGORY_META, get_settings
 from app.database import get_db
 from app.routers.orders import STATUS_LABELS
+from app.services.payments import payment_status_label
 from app.services.telegram import send_security_alert
 from app.schemas import (
     AdminDashboardStatsOut,
@@ -676,6 +677,7 @@ def admin_list_orders(
         subtotal_val = int(r["subtotal"])
         discount_val = int(r["discount_amount"] or 0)
         final_val = int(r["final_total"] or max(0, subtotal_val - discount_val))
+        p_status = str(r["payment_status"] or "unpaid")
 
         result.append(
             AdminOrderOut(
@@ -689,6 +691,11 @@ def admin_list_orders(
                 address=r["address"],
                 scheduled_time=r["scheduled_time"],
                 payment_method=r["payment_method"],
+                payment_status=p_status,
+                payment_status_label=payment_status_label(p_status),
+                payment_provider=r["payment_provider"],
+                payment_transaction_id=r["payment_transaction_id"],
+                paid_at=r["paid_at"],
                 change_from=r["change_from"],
                 utensils_count=r["utensils_count"],
                 comment=r["comment"],

@@ -49,8 +49,14 @@ class Settings:
     admin_password: str
     admin_password_hash: str
     admin_secret_key: str
+    liqpay_public_key: str = ""
+    liqpay_private_key: str = ""
+    liqpay_sandbox: bool = True
+    liqpay_configured: bool = False
+    payment_mock_mode: bool = True
+    public_base_url: str = "http://127.0.0.1:5000"
     min_order_amount: int = 150
-    free_delivery_threshold: int = 350
+    free_delivery_threshold: int = 500
 
 
 def _normalize_admin_path(raw: str | None) -> str:
@@ -70,11 +76,27 @@ def get_settings() -> Settings:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     tg_flag = _parse_bool(os.getenv("TELEGRAM_ENABLED"), default=True)
+    environment = os.getenv("ENVIRONMENT", "development").strip().lower()
+
+    liqpay_public = os.getenv("LIQPAY_PUBLIC_KEY", "").strip()
+    liqpay_private = os.getenv("LIQPAY_PRIVATE_KEY", "").strip()
+    liqpay_configured = bool(liqpay_public and liqpay_private)
+    default_sandbox = liqpay_public.startswith("sandbox_") if liqpay_public else True
+    liqpay_sandbox = _parse_bool(os.getenv("LIQPAY_SANDBOX"), default=default_sandbox)
+
+    mock_default = (not liqpay_configured) and (environment != "production")
+    payment_mock_mode = _parse_bool(
+        os.getenv("PAYMENT_MOCK_MODE"), default=mock_default
+    )
+    port = int(os.getenv("PORT", "5000"))
+    public_base_url = (
+        os.getenv("PUBLIC_BASE_URL", f"http://127.0.0.1:{port}").strip().rstrip("/")
+    )
 
     return Settings(
-        port=int(os.getenv("PORT", "5000")),
+        port=port,
         host=os.getenv("HOST", "0.0.0.0"),
-        environment=os.getenv("ENVIRONMENT", "development").strip().lower(),
+        environment=environment,
         allowed_origins=_parse_origins(os.getenv("ALLOWED_ORIGINS")),
         database_path=db_path,
         client_dir=PROJECT_ROOT / "frontend",
@@ -89,6 +111,12 @@ def get_settings() -> Settings:
         admin_secret_key=os.getenv(
             "ADMIN_SECRET_KEY", "sb-default-change-me-in-env-00000000"
         ),
+        liqpay_public_key=liqpay_public,
+        liqpay_private_key=liqpay_private,
+        liqpay_sandbox=liqpay_sandbox,
+        liqpay_configured=liqpay_configured,
+        payment_mock_mode=payment_mock_mode,
+        public_base_url=public_base_url,
     )
 
 
