@@ -402,9 +402,13 @@
 
             <div class="gallery-drawer" id="galleryDrawer" hidden>
               <div class="gallery-drawer__head">
-                <span style="font-size: 0.82rem; color: var(--text-secondary)">
-                  Існуючі фото (оригінали не змінюються)
-                </span>
+                <select
+                  id="galleryFolder"
+                  class="form-input"
+                  style="max-width: 240px; padding: 6px 10px; font-size: 0.82rem"
+                >
+                  <option value="">Усі папки</option>
+                </select>
                 <input
                   type="search"
                   id="gallerySearch"

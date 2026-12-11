@@ -490,20 +490,50 @@ async function ensureGalleryLoaded(force = false) {
   const data = await api("/api/admin/images");
   adminState.galleryImages = data.images || [];
   adminState.galleryLoaded = true;
+  populateGalleryFolders();
+}
+
+function populateGalleryFolders() {
+  const select = document.getElementById("galleryFolder");
+  if (!select) return;
+  const prev = select.value;
+  const counts = new Map();
+  for (const img of adminState.galleryImages) {
+    counts.set(img.folder, (counts.get(img.folder) || 0) + 1);
+  }
+  const folders = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b));
+  select.innerHTML =
+    `<option value="">Усі папки (${adminState.galleryImages.length})</option>` +
+    folders
+      .map(
+        (f) =>
+          `<option value="${escapeHtml(f)}">${escapeHtml(f)} (${counts.get(f)})</option>`
+      )
+      .join("");
+  if (prev && counts.has(prev)) select.value = prev;
+}
+
+function galleryImageUrl(img) {
+  const base = encodeURI(img.path);
+  return img.mtime ? `${base}?v=${img.mtime}` : base;
 }
 
 function renderGallery(filter = "") {
   const grid = document.getElementById("galleryGrid");
   const currentImg = document.getElementById("dishImage")?.value.trim() || "";
+  const selectedFolder = document.getElementById("galleryFolder")?.value || "";
   if (!grid) return;
 
   const q = filter.trim().toLowerCase();
-  const list = q
-    ? adminState.galleryImages.filter(
-        (img) =>
-          img.path.toLowerCase().includes(q) || img.folder.toLowerCase().includes(q)
-      )
-    : adminState.galleryImages;
+  const list = adminState.galleryImages.filter((img) => {
+    if (selectedFolder && img.folder !== selectedFolder) return false;
+    if (!q) return true;
+    return (
+      img.path.toLowerCase().includes(q) ||
+      img.folder.toLowerCase().includes(q) ||
+      img.name.toLowerCase().includes(q)
+    );
+  });
 
   grid.innerHTML = list
     .map(
@@ -514,7 +544,7 @@ function renderGallery(filter = "") {
         data-pick-img="${escapeHtml(img.path)}"
         title="${escapeHtml(img.path)}"
       >
-        <img src="${escapeHtml(img.path)}" alt="${escapeHtml(img.name)}" loading="lazy" />
+        <img src="${escapeHtml(galleryImageUrl(img))}" alt="${escapeHtml(img.name)}" loading="lazy" />
         <span>${escapeHtml(img.name)}</span>
       </button>
     `
@@ -526,7 +556,14 @@ function setSelectedImage(path) {
   const input = document.getElementById("dishImage");
   const preview = document.getElementById("dishImagePreview");
   if (input) input.value = path;
-  if (preview) preview.src = path || "imgs/placeholder.jpg";
+  const match = adminState.galleryImages.find((img) => img.path === path);
+  if (preview) {
+    preview.src = match
+      ? galleryImageUrl(match)
+      : path
+        ? encodeURI(path)
+        : "imgs/placeholder.jpg";
+  }
   renderGallery(document.getElementById("gallerySearch")?.value || "");
 }
 
@@ -1059,12 +1096,16 @@ function initEvents() {
     const drawer = document.getElementById("galleryDrawer");
     if (!drawer) return;
     if (drawer.hidden) {
-      await ensureGalleryLoaded();
+      await ensureGalleryLoaded(true);
       renderGallery(document.getElementById("gallerySearch")?.value || "");
       drawer.hidden = false;
     } else {
       drawer.hidden = true;
     }
+  });
+
+  document.getElementById("galleryFolder")?.addEventListener("change", () => {
+    renderGallery(document.getElementById("gallerySearch")?.value || "");
   });
 
   document.getElementById("gallerySearch")?.addEventListener("input", (e) => {

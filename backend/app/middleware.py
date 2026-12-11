@@ -22,8 +22,11 @@ class SecurityAndCacheMiddleware(BaseHTTPMiddleware):
 
         path = request.url.path
         if path.startswith("/imgs/"):
-            # Original photos are immutable static assets; cache aggressively in browser
-            response.headers["Cache-Control"] = "public, max-age=604800"
+            if response.status_code == 200:
+                # Original photos are immutable static assets; cache aggressively only on 200 OK
+                response.headers["Cache-Control"] = "public, max-age=604800"
+            else:
+                response.headers["Cache-Control"] = "no-store"
         elif path == "/" or path.endswith(".html") or path.startswith("/css/") or path.startswith("/js/"):
             response.headers["Cache-Control"] = "no-cache"
         elif path.startswith("/api/"):

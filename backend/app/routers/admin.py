@@ -574,6 +574,7 @@ def admin_list_images(_admin: str = Depends(require_admin)) -> dict:
                     "name": file_path.name,
                     "folder": folder,
                     "is_upload": folder == "uploads",
+                    "mtime": int(file_path.stat().st_mtime),
                 }
             )
 
