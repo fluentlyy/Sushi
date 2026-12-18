@@ -350,6 +350,7 @@ def admin_create_menu_item(
             ),
         )
         row = conn.execute("SELECT * FROM menu_items WHERE id = ?", (new_id,)).fetchone()
+        _auto_sync_menu_json(conn)
     return _row_to_admin_item(row)
 
 
@@ -384,6 +385,7 @@ def admin_reorder_menu(
             "UPDATE menu_items SET sort_order = ? WHERE id = ?",
             updates,
         )
+        _auto_sync_menu_json(conn)
 
     return {"updated": len(updates), "category": payload.category}
 
@@ -422,6 +424,7 @@ def admin_update_menu_item(
             values,
         )
         row = conn.execute("SELECT * FROM menu_items WHERE id = ?", (item_id,)).fetchone()
+        _auto_sync_menu_json(conn)
 
     return _row_to_admin_item(row)
 
@@ -438,6 +441,7 @@ def admin_delete_menu_item(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Страву не знайдено",
             )
+        _auto_sync_menu_json(conn)
     return {"deleted": True, "id": item_id}
 
 
@@ -824,6 +828,19 @@ def _build_menu_json_dict(conn) -> dict[str, list[dict]]:
             }
         )
     return grouped
+
+
+def _auto_sync_menu_json(conn) -> int:
+    """Export current SQLite menu_items to frontend/menu.json (skipped in test env)."""
+    settings = get_settings()
+    if settings.environment == "test":
+        return 0
+    grouped = _build_menu_json_dict(conn)
+    settings.menu_seed_path.write_text(
+        json.dumps(grouped, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return sum(len(v) for v in grouped.values())
 
 
 @router.post("/sync-menu-json")

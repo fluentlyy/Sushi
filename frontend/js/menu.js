@@ -103,6 +103,112 @@ function getFilteredItems() {
   return items;
 }
 
+let heroRotateTimer = null;
+let heroBentoHovered = false;
+
+function pickRandomItem(pool, excludeIds) {
+  const candidates = pool.filter((i) => !excludeIds.has(i.id));
+  if (candidates.length === 0) return null;
+  const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+  excludeIds.add(chosen.id);
+  return chosen;
+}
+
+export function renderHeroBento() {
+  const container = document.getElementById("heroBento") || document.querySelector(".hero-bento");
+  if (!container) return;
+
+  const withPhotos = store.allItems.filter(
+    (item) => !isPlaceholderImage(item.image) && item.category !== "drinks"
+  );
+  if (withPhotos.length < 3) return;
+
+  const used = new Set();
+  const mainPool = withPhotos.filter(
+    (i) => i.category === "philadelfii" || i.category === "rolls"
+  );
+  const setsPool = withPhotos.filter((i) => i.category === "sets");
+  const varietyPool = withPhotos.filter((i) =>
+    ["hot", "burgers", "sushi", "soupes-salades"].includes(i.category)
+  );
+
+  const mainItem = pickRandomItem(mainPool, used) || pickRandomItem(withPhotos, used);
+  const subItem1 = pickRandomItem(setsPool, used) || pickRandomItem(withPhotos, used);
+  const subItem2 = pickRandomItem(varietyPool, used) || pickRandomItem(withPhotos, used);
+  if (!mainItem || !subItem1 || !subItem2) return;
+
+  container.innerHTML = `
+    <article class="hero-frame hero-frame--main" data-hero-dish="${mainItem.id}">
+      <img
+        src="${escapeHtml(mainItem.image)}"
+        alt="${escapeHtml(mainItem.name)}"
+        decoding="async"
+      />
+      <div class="hero-frame__caption">
+        <div>
+          <span class="hero-frame__tag">Хіт шефа • ${mainItem.weight} ${escapeHtml(mainItem.unit || "г")}</span>
+          <div class="hero-frame__dish">${escapeHtml(mainItem.name)}</div>
+        </div>
+        <button type="button" class="hero-quick-add" data-quick-add="${mainItem.id}" aria-label="Додати ${escapeHtml(mainItem.name)} у кошик">
+          ${mainItem.price} ₴ <span>+</span>
+        </button>
+      </div>
+    </article>
+
+    <div class="hero-bento__sub">
+      <article class="hero-frame hero-frame--sub" data-hero-dish="${subItem1.id}">
+        <img
+          src="${escapeHtml(subItem1.image)}"
+          alt="${escapeHtml(subItem1.name)}"
+          loading="lazy"
+          decoding="async"
+        />
+        <div class="hero-frame__caption hero-frame__caption--compact">
+          <div>
+            <div class="hero-frame__dish">${escapeHtml(subItem1.name)}</div>
+            <span class="hero-frame__meta">${subItem1.weight} ${escapeHtml(subItem1.unit || "г")} • ${escapeHtml(subItem1.category_label || "Для компанії")}</span>
+          </div>
+          <button type="button" class="hero-quick-add" data-quick-add="${subItem1.id}" aria-label="Додати ${escapeHtml(subItem1.name)} у кошик">
+            ${subItem1.price} ₴ <span>+</span>
+          </button>
+        </div>
+      </article>
+
+      <article class="hero-frame hero-frame--sub" data-hero-dish="${subItem2.id}">
+        <img
+          src="${escapeHtml(subItem2.image)}"
+          alt="${escapeHtml(subItem2.name)}"
+          loading="lazy"
+          decoding="async"
+        />
+        <div class="hero-frame__caption hero-frame__caption--compact">
+          <div>
+            <div class="hero-frame__dish">${escapeHtml(subItem2.name)}</div>
+            <span class="hero-frame__meta">${subItem2.weight} ${escapeHtml(subItem2.unit || "г")} • ${escapeHtml(subItem2.category_label || "Вибір гостей")}</span>
+          </div>
+          <button type="button" class="hero-quick-add" data-quick-add="${subItem2.id}" aria-label="Додати ${escapeHtml(subItem2.name)} у кошик">
+            ${subItem2.price} ₴ <span>+</span>
+          </button>
+        </div>
+      </article>
+    </div>
+  `;
+
+  if (!heroRotateTimer) {
+    container.addEventListener("mouseenter", () => {
+      heroBentoHovered = true;
+    });
+    container.addEventListener("mouseleave", () => {
+      heroBentoHovered = false;
+    });
+    heroRotateTimer = window.setInterval(() => {
+      if (!heroBentoHovered && !document.hidden) {
+        renderHeroBento();
+      }
+    }, 12000);
+  }
+}
+
 export function renderFeaturedCarousel() {
   const track = document.getElementById("featuredTrack");
   const section = document.getElementById("featured");

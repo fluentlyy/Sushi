@@ -2545,17 +2545,10 @@ body.no-scroll {
     font-size: 0.7rem;
   }
 
-  .featured-section {
-    padding-top: 26px;
-  }
-
-  .carousel-nav {
+  .featured-section,
+  .mobile-drawer__nav a[href="#featured"],
+  .footer-links li:has(> a[href="#featured"]) {
     display: none;
-  }
-
-  .featured-track {
-    grid-auto-columns: 240px;
-    gap: 12px;
   }
 
   .section {

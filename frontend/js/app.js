@@ -10,6 +10,7 @@ import {
   initMenuEvents,
   renderCategoryNav,
   renderFeaturedCarousel,
+  renderHeroBento,
   renderMenuGrid,
   renderRepeatOrderBanner,
   selectCategory,
@@ -70,6 +71,7 @@ async function bootstrap() {
   initReviews();
 
   await loadCatalog();
+  renderHeroBento();
   renderFeaturedCarousel();
   renderRepeatOrderBanner();
 
