@@ -14,7 +14,7 @@
 - **Integrations:**
   - Telegram Bot HTML order notifications (`backend/app/services/`)
   - Online card payments (LiqPay + mock mode) & free delivery from 500 UAH
-  - Admin Panel with HMAC-signed HttpOnly cookie auth, menu CRUD, drag/reorder, photo upload, promo codes, analytics, and auto-sync to `frontend/menu.json`
+  - Admin Panel with HMAC-signed HttpOnly cookie auth, menu CRUD, drag/reorder, photo upload, **AI Photo Studio (Gemini image editing + style reference + `imgs/generated/` gallery)**, promo codes, analytics, and auto-sync to `frontend/menu.json`
   - GitHub Pages static storefront preview workflow (`.github/`)
 
 ---
@@ -123,6 +123,8 @@ python -m venv .venv
 ```
 
 1. Copy `.env` from the main PC (or recreate from `.env.example`).
+   - To enable the **AI Фотостудія** tab in the Admin Panel, set `GEMINI_API_KEY` (and optionally `GEMINI_IMAGE_MODEL=gemini-2.5-flash-image`) in `.env`.
+   - Generated photos saved from the Admin Panel are stored in `frontend/imgs/generated/` and automatically appear in the Dish Modal gallery picker.
 2. *(Optional)* Copy `data/sushi.db` from the main PC if you want existing orders/reviews/admin data; otherwise `run.py` auto-creates and seeds `data/sushi.db` from `frontend/menu.json` (which already contains all 152 items and all wave 3–5 photo paths).
 3. Start the server: `.\.venv\Scripts\python.exe run.py`
 4. Run tests: `.\.venv\Scripts\pytest.exe -v`

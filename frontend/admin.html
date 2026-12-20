@@ -88,6 +88,10 @@
             <span>⭐ Відгуки</span>
             <span class="admin-nav__badge" id="navReviewsCount">0</span>
           </button>
+          <button type="button" class="admin-nav__btn" data-tab="photo-studio">
+            <span>✨ AI Фотостудія</span>
+            <span class="admin-nav__badge" id="navGeneratedCount">0</span>
+          </button>
           <button type="button" class="admin-nav__btn" data-tab="tools">
             <span>💾 База та експорт</span>
           </button>
@@ -268,7 +272,187 @@
           <div class="admin-reviews-list" id="adminReviewsList"></div>
         </section>
 
-        <!-- TAB 5: DATABASE SYNC & BACKUP -->
+        <!-- TAB 5: AI PHOTO STUDIO -->
+        <section class="admin-panel" id="tab-photo-studio" hidden>
+          <div class="admin-panel__head">
+            <div>
+              <h1 class="admin-panel__title">AI Фотостудія</h1>
+              <p class="admin-panel__desc">
+                Завантажте сире фото страви, оберіть еталонне фото стилю та інструкцію — Gemini створить студійне фото для галереї <code>imgs/generated/</code>.
+              </p>
+            </div>
+            <span class="studio-status-pill" id="studioStatusPill">Перевірка API...</span>
+          </div>
+
+          <div class="studio-alert" id="studioConfigAlert" hidden>
+            <strong>Gemini API не налаштовано.</strong>
+            Додайте <code>GEMINI_API_KEY=...</code> (та за потреби <code>GEMINI_IMAGE_MODEL=gemini-2.5-flash-image</code>) у файл <code>.env</code> і перезапустіть сервер.
+          </div>
+
+          <div class="studio-grid">
+            <!-- Left: Input & Settings -->
+            <div class="studio-card">
+              <div class="studio-card__head">
+                <h2 class="studio-card__title">1. Вхідне фото та інструкції</h2>
+              </div>
+
+              <div class="studio-dropzone" id="studioDropzone" role="button" tabindex="0" aria-label="Завантажити вхідне фото">
+                <input type="file" id="studioInputFile" accept=".png,.jpg,.jpeg,.webp" hidden />
+                <div class="studio-dropzone__empty" id="studioDropzoneEmpty">
+                  <div class="studio-dropzone__icon">📷</div>
+                  <div><strong>Перетягніть фото сюди</strong> або натисніть, щоб обрати</div>
+                  <div class="studio-dropzone__hint">PNG, JPG, JPEG або WEBP (до 10 МБ)</div>
+                </div>
+                <img id="studioInputPreview" class="studio-dropzone__preview" alt="Вхідне фото" hidden />
+              </div>
+
+              <div class="studio-ref-box">
+                <img id="studioRefPreview" class="studio-ref-box__thumb" src="imgs/wave4/edited/unahi-premium.jpg" alt="Еталонне фото стилю" />
+                <div class="studio-ref-box__controls">
+                  <label for="studioRefSelect" class="form-label">Еталонне фото стилю</label>
+                  <select id="studioRefSelect" class="form-input">
+                    <option value="imgs/wave4/edited/unahi-premium.jpg">Еталон: рол 2×4 (Унагі Преміум)</option>
+                  </select>
+                  <div class="studio-ref-box__actions">
+                    <button type="button" class="btn btn--secondary btn--sm" id="toggleStudioRefGalleryBtn">
+                      🖼 Обрати з галереї сайту
+                    </button>
+                    <label class="btn btn--ghost btn--sm" style="cursor: pointer">
+                      ⬆ Власний еталон
+                      <input type="file" id="studioRefFile" accept=".png,.jpg,.jpeg,.webp" hidden />
+                    </label>
+                    <span class="studio-ref-name" id="studioRefNote">Використовується обраний студійний приклад</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="gallery-drawer" id="studioRefGalleryDrawer" hidden>
+                <div class="gallery-drawer__head">
+                  <select
+                    id="studioRefGalleryFolder"
+                    class="form-input"
+                    style="max-width: 240px; padding: 6px 10px; font-size: 0.82rem"
+                  >
+                    <option value="">Усі папки</option>
+                  </select>
+                  <input
+                    type="search"
+                    id="studioRefGallerySearch"
+                    class="form-input"
+                    style="max-width: 200px; padding: 6px 10px; font-size: 0.82rem"
+                    placeholder="Пошук фото на сайті..."
+                  />
+                </div>
+                <div class="gallery-grid" id="studioRefGalleryGrid"></div>
+              </div>
+
+              <div class="checkout-row">
+                <div class="form-field">
+                  <label for="studioPreset" class="form-label">Пресет стилю</label>
+                  <select id="studioPreset" class="form-input"></select>
+                </div>
+                <div class="form-field">
+                  <label for="studioAspectRatio" class="form-label">Пропорції</label>
+                  <select id="studioAspectRatio" class="form-input">
+                    <option value="3:2">3:2 (Горизонтальне меню)</option>
+                    <option value="4:3">4:3</option>
+                    <option value="1:1">1:1</option>
+                    <option value="16:9">16:9</option>
+                    <option value="3:4">3:4</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <label for="studioPrompt" class="form-label">Інструкція для редагування</label>
+                <textarea id="studioPrompt" class="form-textarea" rows="5" placeholder="Опишіть, як обробити фото..."></textarea>
+              </div>
+
+              <div class="form-field">
+                <label for="studioExtraNotes" class="form-label">Додаткові побажання (необов'язково)</label>
+                <input type="text" id="studioExtraNotes" class="form-input" placeholder="Наприклад: прибери кунжут зліва, трохи тепліше світло..." maxlength="400" />
+              </div>
+
+              <p class="form-error" id="studioError" hidden></p>
+
+              <button type="button" class="btn btn--primary btn--full" id="studioGenerateBtn">
+                ✨ Згенерувати студійне фото
+              </button>
+            </div>
+
+            <!-- Right: Before / After Preview & Save -->
+            <div class="studio-card">
+              <div class="studio-card__head">
+                <h2 class="studio-card__title">2. Порівняння та збереження</h2>
+                <button type="button" class="btn btn--ghost btn--sm" id="studioRegenerateBtn" disabled>
+                  ↻ Перегенерувати
+                </button>
+              </div>
+
+              <div class="studio-compare">
+                <div class="studio-compare__col">
+                  <span class="studio-compare__label">До (оригінал)</span>
+                  <div class="studio-compare__frame">
+                    <span class="studio-compare__placeholder" id="studioBeforeEmpty">Завантажте фото зліва</span>
+                    <img id="studioBeforeImg" alt="Оригінал до обробки" hidden />
+                  </div>
+                </div>
+                <div class="studio-compare__col">
+                  <span class="studio-compare__label">Після (AI результат)</span>
+                  <div class="studio-compare__frame">
+                    <span class="studio-compare__placeholder" id="studioAfterEmpty">Тут з'явиться результат</span>
+                    <img id="studioAfterImg" alt="Згенероване студійне фото" hidden />
+                    <div class="studio-loading" id="studioLoadingOverlay" hidden>
+                      <div class="studio-spinner"></div>
+                      <span>Генерація через Gemini...</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <p class="studio-model-note" id="studioModelNote" hidden></p>
+
+              <div class="studio-save-box" id="studioSaveControls">
+                <div class="form-field">
+                  <label for="studioSaveSlug" class="form-label">Назва файлу (slug)</label>
+                  <input type="text" id="studioSaveSlug" class="form-input" placeholder="philadelphia-classic" maxlength="60" />
+                </div>
+                <div class="form-field">
+                  <label for="studioAssignDishSelect" class="form-label">Призначити страві (необов'язково)</label>
+                  <select id="studioAssignDishSelect" class="form-input">
+                    <option value="">— Не призначати зараз —</option>
+                  </select>
+                </div>
+                <div class="studio-save-actions">
+                  <button type="button" class="btn btn--secondary" id="studioSaveBtn" disabled>
+                    💾 Зберегти в галерею
+                  </button>
+                  <button type="button" class="btn btn--primary" id="studioSaveAssignBtn" disabled>
+                    🍣 Зберегти і призначити страві
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Generated Gallery -->
+          <div class="studio-gallery-section">
+            <div class="admin-panel__head">
+              <div>
+                <h2 class="studio-card__title">Галерея згенерованих фото (<code>imgs/generated/</code>)</h2>
+                <p class="admin-panel__desc">
+                  Ці фото одразу доступні у виборі зображень при редагуванні будь-якої страви.
+                </p>
+              </div>
+              <button type="button" class="btn btn--secondary btn--sm" id="refreshStudioGalleryBtn">
+                ↻ Оновити
+              </button>
+            </div>
+            <div class="studio-gallery-grid" id="studioGalleryGrid"></div>
+          </div>
+        </section>
+
+        <!-- TAB 6: DATABASE SYNC & BACKUP -->
         <section class="admin-panel" id="tab-tools" hidden>
           <div class="admin-panel__head">
             <div>

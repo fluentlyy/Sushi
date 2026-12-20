@@ -1,5 +1,5 @@
 /**
- * Menu rendering, Chef's Picks carousel, Favorites, Repeat Last Order banner,
+ * Menu rendering, Favorites, Repeat Last Order banner,
  * category navigation, live search, ingredient tags, sorting, and Product Detail modal.
  */
 
@@ -27,7 +27,6 @@ import {
 } from "./ui.js";
 
 const PAGE_SIZE = 12;
-const FEATURED_PREFERRED_IDS = [10, 111, 16, 18, 79, 41, 89, 42, 26, 77];
 
 const TAG_KEYWORDS = {
   salmon: ["лосос", "сяке"],
@@ -101,169 +100,6 @@ function getFilteredItems() {
   }
 
   return items;
-}
-
-let heroRotateTimer = null;
-let heroBentoHovered = false;
-
-function pickRandomItem(pool, excludeIds) {
-  const candidates = pool.filter((i) => !excludeIds.has(i.id));
-  if (candidates.length === 0) return null;
-  const chosen = candidates[Math.floor(Math.random() * candidates.length)];
-  excludeIds.add(chosen.id);
-  return chosen;
-}
-
-export function renderHeroBento() {
-  const container = document.getElementById("heroBento") || document.querySelector(".hero-bento");
-  if (!container) return;
-
-  const withPhotos = store.allItems.filter(
-    (item) => !isPlaceholderImage(item.image) && item.category !== "drinks"
-  );
-  if (withPhotos.length < 3) return;
-
-  const used = new Set();
-  const mainPool = withPhotos.filter(
-    (i) => i.category === "philadelfii" || i.category === "rolls"
-  );
-  const setsPool = withPhotos.filter((i) => i.category === "sets");
-  const varietyPool = withPhotos.filter((i) =>
-    ["hot", "burgers", "sushi", "soupes-salades"].includes(i.category)
-  );
-
-  const mainItem = pickRandomItem(mainPool, used) || pickRandomItem(withPhotos, used);
-  const subItem1 = pickRandomItem(setsPool, used) || pickRandomItem(withPhotos, used);
-  const subItem2 = pickRandomItem(varietyPool, used) || pickRandomItem(withPhotos, used);
-  if (!mainItem || !subItem1 || !subItem2) return;
-
-  container.innerHTML = `
-    <article class="hero-frame hero-frame--main" data-hero-dish="${mainItem.id}">
-      <img
-        src="${escapeHtml(mainItem.image)}"
-        alt="${escapeHtml(mainItem.name)}"
-        decoding="async"
-      />
-      <div class="hero-frame__caption">
-        <div>
-          <span class="hero-frame__tag">Хіт шефа • ${mainItem.weight} ${escapeHtml(mainItem.unit || "г")}</span>
-          <div class="hero-frame__dish">${escapeHtml(mainItem.name)}</div>
-        </div>
-        <button type="button" class="hero-quick-add" data-quick-add="${mainItem.id}" aria-label="Додати ${escapeHtml(mainItem.name)} у кошик">
-          ${mainItem.price} ₴ <span>+</span>
-        </button>
-      </div>
-    </article>
-
-    <div class="hero-bento__sub">
-      <article class="hero-frame hero-frame--sub" data-hero-dish="${subItem1.id}">
-        <img
-          src="${escapeHtml(subItem1.image)}"
-          alt="${escapeHtml(subItem1.name)}"
-          loading="lazy"
-          decoding="async"
-        />
-        <div class="hero-frame__caption hero-frame__caption--compact">
-          <div>
-            <div class="hero-frame__dish">${escapeHtml(subItem1.name)}</div>
-            <span class="hero-frame__meta">${subItem1.weight} ${escapeHtml(subItem1.unit || "г")} • ${escapeHtml(subItem1.category_label || "Для компанії")}</span>
-          </div>
-          <button type="button" class="hero-quick-add" data-quick-add="${subItem1.id}" aria-label="Додати ${escapeHtml(subItem1.name)} у кошик">
-            ${subItem1.price} ₴ <span>+</span>
-          </button>
-        </div>
-      </article>
-
-      <article class="hero-frame hero-frame--sub" data-hero-dish="${subItem2.id}">
-        <img
-          src="${escapeHtml(subItem2.image)}"
-          alt="${escapeHtml(subItem2.name)}"
-          loading="lazy"
-          decoding="async"
-        />
-        <div class="hero-frame__caption hero-frame__caption--compact">
-          <div>
-            <div class="hero-frame__dish">${escapeHtml(subItem2.name)}</div>
-            <span class="hero-frame__meta">${subItem2.weight} ${escapeHtml(subItem2.unit || "г")} • ${escapeHtml(subItem2.category_label || "Вибір гостей")}</span>
-          </div>
-          <button type="button" class="hero-quick-add" data-quick-add="${subItem2.id}" aria-label="Додати ${escapeHtml(subItem2.name)} у кошик">
-            ${subItem2.price} ₴ <span>+</span>
-          </button>
-        </div>
-      </article>
-    </div>
-  `;
-
-  if (!heroRotateTimer) {
-    container.addEventListener("mouseenter", () => {
-      heroBentoHovered = true;
-    });
-    container.addEventListener("mouseleave", () => {
-      heroBentoHovered = false;
-    });
-    heroRotateTimer = window.setInterval(() => {
-      if (!heroBentoHovered && !document.hidden) {
-        renderHeroBento();
-      }
-    }, 12000);
-  }
-}
-
-export function renderFeaturedCarousel() {
-  const track = document.getElementById("featuredTrack");
-  const section = document.getElementById("featured");
-  if (!track) return;
-
-  const byId = new Map(store.allItems.map((i) => [i.id, i]));
-  const picks = [];
-  for (const id of FEATURED_PREFERRED_IDS) {
-    const found = byId.get(id);
-    if (found && !isPlaceholderImage(found.image)) {
-      picks.push(found);
-    }
-  }
-
-  if (picks.length < 6) {
-    for (const item of store.allItems) {
-      if (!isPlaceholderImage(item.image) && !picks.some((p) => p.id === item.id)) {
-        picks.push(item);
-        if (picks.length >= 8) break;
-      }
-    }
-  }
-
-  if (picks.length === 0) {
-    if (section) section.hidden = true;
-    return;
-  }
-  if (section) section.hidden = false;
-
-  track.innerHTML = picks
-    .map(
-      (item) => `
-      <article class="featured-card">
-        <div class="featured-card__img-wrap" data-open-id="${item.id}">
-          <img
-            src="${escapeHtml(item.image)}"
-            alt="${escapeHtml(item.name)}"
-            loading="lazy"
-            decoding="async"
-          />
-        </div>
-        <div class="featured-card__body">
-          <div class="featured-card__title" data-open-id="${item.id}">${escapeHtml(item.name)}</div>
-          <div class="featured-card__sub">${escapeHtml(item.category_label)} • ${item.weight} ${escapeHtml(item.unit || "г")}</div>
-          <div class="featured-card__foot">
-            <strong class="dish-card__price" style="font-size:1.05rem">${item.price} <span>₴</span></strong>
-            <div data-action-slot="${item.id}">
-              ${renderCardAction(item)}
-            </div>
-          </div>
-        </div>
-      </article>
-    `
-    )
-    .join("");
 }
 
 export function renderRepeatOrderBanner() {
@@ -755,7 +591,6 @@ function handleSharedCardInteractions(event) {
 export function initMenuEvents() {
   const categoryNav = document.getElementById("categoryNav");
   const menuGrid = document.getElementById("menuGrid");
-  const featuredTrack = document.getElementById("featuredTrack");
   const searchInput = document.getElementById("menuSearch");
   const clearSearchBtn = document.getElementById("clearSearchBtn");
   const sortSelect = document.getElementById("menuSort");
@@ -776,48 +611,21 @@ export function initMenuEvents() {
   });
 
   menuGrid?.addEventListener("click", handleSharedCardInteractions);
-  featuredTrack?.addEventListener("click", handleSharedCardInteractions);
 
-  // Featured carousel prev/next buttons + smooth wheel scrolling on horizontal bars
-  document.getElementById("featuredPrevBtn")?.addEventListener("click", () => {
-    featuredTrack?.scrollBy({ left: -320, behavior: "smooth" });
-  });
-  document.getElementById("featuredNextBtn")?.addEventListener("click", () => {
-    featuredTrack?.scrollBy({ left: 320, behavior: "smooth" });
-  });
-
-  [featuredTrack, categoryNav].forEach((scroller) => {
-    if (!scroller) return;
-    scroller.addEventListener(
+  // Smooth wheel scrolling on horizontal category bar
+  if (categoryNav) {
+    categoryNav.addEventListener(
       "wheel",
       (event) => {
-        if (scroller.scrollWidth <= scroller.clientWidth) return;
+        if (categoryNav.scrollWidth <= categoryNav.clientWidth) return;
         if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
           event.preventDefault();
-          scroller.scrollBy({ left: event.deltaY * 1.4, behavior: "smooth" });
+          categoryNav.scrollBy({ left: event.deltaY * 1.4, behavior: "smooth" });
         }
       },
       { passive: false }
     );
-  });
-
-  // Hero Bento Showcase clicks & 1-click quick add
-  document.querySelector(".hero-bento")?.addEventListener("click", (event) => {
-    const quickBtn = event.target.closest("[data-quick-add]");
-    if (quickBtn) {
-      event.stopPropagation();
-      const item = getItemById(quickBtn.dataset.quickAdd);
-      if (item) {
-        addToCart(item, 1);
-        showToast(`«${item.name}» додано в кошик`, "success");
-      }
-      return;
-    }
-    const card = event.target.closest("[data-hero-dish]");
-    if (card) {
-      openProductModal(card.dataset.heroDish);
-    }
-  });
+  }
 
   // Repeat Last Order banner actions
   document.getElementById("repeatOrderApplyBtn")?.addEventListener("click", () => {

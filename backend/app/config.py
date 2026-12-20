@@ -55,6 +55,9 @@ class Settings:
     liqpay_configured: bool = False
     payment_mock_mode: bool = True
     public_base_url: str = "http://127.0.0.1:5000"
+    gemini_api_key: str = ""
+    gemini_image_model: str = "gemini-2.5-flash-image"
+    gemini_configured: bool = False
     min_order_amount: int = 150
     free_delivery_threshold: int = 500
 
@@ -92,6 +95,12 @@ def get_settings() -> Settings:
     public_base_url = (
         os.getenv("PUBLIC_BASE_URL", f"http://127.0.0.1:{port}").strip().rstrip("/")
     )
+    gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_image_model = (
+        os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image").strip()
+        or "gemini-2.5-flash-image"
+    )
+    gemini_configured = bool(gemini_api_key)
 
     return Settings(
         port=port,
@@ -117,6 +126,9 @@ def get_settings() -> Settings:
         liqpay_configured=liqpay_configured,
         payment_mock_mode=payment_mock_mode,
         public_base_url=public_base_url,
+        gemini_api_key=gemini_api_key,
+        gemini_image_model=gemini_image_model,
+        gemini_configured=gemini_configured,
     )
 
 

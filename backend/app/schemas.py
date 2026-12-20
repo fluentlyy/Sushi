@@ -474,3 +474,10 @@ class AdminDashboardStatsOut(BaseModel):
     total_reviews: int
     average_rating: float
     top_dishes: list[TopDishStat] = Field(default_factory=list)
+
+
+class AdminGeneratedPhotoSaveIn(BaseModel):
+    image_base64: str = Field(..., min_length=32)
+    mime_type: Literal["image/jpeg", "image/png", "image/webp"] = "image/jpeg"
+    slug: str = Field(default="studio-dish", max_length=60)
+    assign_dish_id: Optional[int] = Field(default=None, gt=0)

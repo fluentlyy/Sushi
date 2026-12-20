@@ -348,3 +348,212 @@ def test_admin_security_pack_hash_secret_path_lockout_and_alerts(
             )
             assert ok.status_code == 200
             mock_ok_alert.assert_awaited_once()
+
+
+def test_admin_photo_studio_config_and_guards(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    # Unauthenticated access blocked
+    assert admin_client.get("/api/admin/photo-studio/config").status_code == 401
+    assert admin_client.post("/api/admin/photo-studio/generate").status_code == 401
+    assert (
+        admin_client.post(
+            "/api/admin/photo-studio/save",
+            json={"image_base64": "a" * 64, "mime_type": "image/png"},
+        ).status_code
+        == 401
+    )
+    assert admin_client.delete("/api/admin/images/generated/sample.png").status_code == 401
+
+    _login(admin_client)
+
+    # Unconfigured without GEMINI_API_KEY
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    cfg = admin_client.get("/api/admin/photo-studio/config")
+    assert cfg.status_code == 200
+    data = cfg.json()
+    assert data["configured"] is False
+    assert data["provider"] == "gemini"
+    assert len(data["presets"]) >= 3
+    assert any(r["path"] == "imgs/wave4/edited/unahi-premium.jpg" for r in data["reference_options"])
+    assert any(r["path"] == "imgs/wave5/edited/empire-dragon.jpg" for r in data["reference_options"])
+    assert "gemini_api_key" not in data
+
+    # Generate returns 503 when not configured
+    tiny_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde"
+    )
+    unconf = admin_client.post(
+        "/api/admin/photo-studio/generate",
+        files={"file": ("raw.png", tiny_png, "image/png")},
+        data={"preset": "single_roll"},
+    )
+    assert unconf.status_code == 503
+
+    # Configured when GEMINI_API_KEY is present
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key-abc")
+    cfg2 = admin_client.get("/api/admin/photo-studio/config").json()
+    assert cfg2["configured"] is True
+    assert "test-gemini-key-abc" not in str(cfg2)
+
+
+def test_admin_photo_studio_generate_save_assign_and_delete(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    import base64
+    from app.config import get_settings
+
+    _login(admin_client)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key-xyz")
+    monkeypatch.setenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
+
+    tiny_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+        b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    b64_png = base64.b64encode(tiny_png).decode("ascii")
+
+    captured_calls: list[dict] = []
+
+    class _FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "Edited successfully."},
+                                {
+                                    "inlineData": {
+                                        "mimeType": "image/png",
+                                        "data": b64_png,
+                                    }
+                                },
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    async def _fake_post(self, url, headers=None, json=None):
+        captured_calls.append({"url": url, "headers": headers, "json": json})
+        return _FakeResponse()
+
+    with patch("app.services.photo_studio.httpx.AsyncClient.post", new=_fake_post):
+        gen_res = admin_client.post(
+            "/api/admin/photo-studio/generate",
+            files={"file": ("raw-roll.png", tiny_png, "image/png")},
+            data={
+                "preset": "single_roll",
+                "extra_notes": "Slightly warmer spotlight",
+                "aspect_ratio": "3:2",
+                "reference_path": "imgs/wave5/edited/empire-dragon.jpg",
+            },
+        )
+
+    assert gen_res.status_code == 200
+    gen_body = gen_res.json()
+    assert gen_body["mime_type"] == "image/png"
+    assert gen_body["data_url"].startswith("data:image/png;base64,")
+    assert gen_body["note"] == "Edited successfully."
+
+    # Verify both raw input image and reference style image were sent to Gemini
+    assert len(captured_calls) == 1
+    sent = captured_calls[0]
+    assert sent["headers"]["x-goog-api-key"] == "test-gemini-key-xyz"
+    parts = sent["json"]["contents"][0]["parts"]
+    inline_parts = [p for p in parts if "inlineData" in p]
+    assert len(inline_parts) == 2
+    assert "Slightly warmer spotlight" in parts[0]["text"]
+    assert "EXACT SCENE AND PLATE TEMPLATE" in parts[0]["text"]
+
+    # Also verify choosing any existing website gallery image outside default presets works
+    with patch("app.services.photo_studio.httpx.AsyncClient.post", new=_fake_post):
+        gallery_ref_res = admin_client.post(
+            "/api/admin/photo-studio/generate",
+            files={"file": ("raw-roll.png", tiny_png, "image/png")},
+            data={
+                "preset": "single_roll",
+                "aspect_ratio": "3:2",
+                "reference_path": "imgs/rolls/ameryka-rol.jpg",
+            },
+        )
+    assert gallery_ref_res.status_code == 200
+    assert len(captured_calls) == 2
+    parts2 = captured_calls[1]["json"]["contents"][0]["parts"]
+    assert len([p for p in parts2 if "inlineData" in p]) == 2
+
+    # Create a temporary test dish to assign the saved image to
+    dish_res = admin_client.post(
+        "/api/admin/menu",
+        json={
+            "category": "rolls",
+            "name": "Тестовий Рол Студія",
+            "description": "Тест фотостудії",
+            "price": 199,
+            "weight": 250,
+            "unit": "г",
+            "image": "imgs/placeholder.jpg",
+        },
+    )
+    assert dish_res.status_code == 201
+    dish_id = dish_res.json()["id"]
+
+    settings = get_settings()
+    gen_dir = settings.client_dir / "imgs" / "generated"
+    existed_before = gen_dir.exists()
+    saved_path: Path | None = None
+
+    try:
+        save_res = admin_client.post(
+            "/api/admin/photo-studio/save",
+            json={
+                "image_base64": gen_body["image_base64"],
+                "mime_type": "image/png",
+                "slug": "test-studio-roll",
+                "assign_dish_id": dish_id,
+            },
+        )
+        assert save_res.status_code == 201
+        saved = save_res.json()
+        saved_name = saved["name"]
+        saved_rel = saved["path"]
+        assert saved_rel == f"imgs/generated/{saved_name}"
+        assert saved["assigned_dish_id"] == dish_id
+        saved_path = gen_dir / saved_name
+        assert saved_path.is_file()
+
+        # Gallery lists the generated photo with is_generated=True
+        gallery = admin_client.get("/api/admin/images").json()["images"]
+        match = next((g for g in gallery if g["path"] == saved_rel), None)
+        assert match is not None
+        assert match["folder"] == "generated"
+        assert match["is_generated"] is True
+
+        # Dish image was updated
+        dish_check = admin_client.get(f"/api/menu/{dish_id}").json()
+        assert dish_check["image"] == saved_rel
+
+        # Deleting while assigned returns 409 Conflict
+        conflict = admin_client.delete(f"/api/admin/images/generated/{saved_name}")
+        assert conflict.status_code == 409
+
+        # Path traversal rejected
+        bad_del = admin_client.delete("/api/admin/images/generated/..%2Flogo.png")
+        assert bad_del.status_code in {400, 404}
+
+        # Remove test dish, then delete generated image succeeds
+        assert admin_client.delete(f"/api/admin/menu/{dish_id}").status_code == 200
+        del_img = admin_client.delete(f"/api/admin/images/generated/{saved_name}")
+        assert del_img.status_code == 200
+        assert not saved_path.exists()
+        saved_path = None
+    finally:
+        if saved_path is not None and saved_path.exists():
+            saved_path.unlink()
+        if not existed_before and gen_dir.exists() and not any(gen_dir.iterdir()):
+            gen_dir.rmdir()

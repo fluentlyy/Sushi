@@ -16,6 +16,7 @@ const adminState = {
   availability: "all",
   categories: [],
   menuItems: [],
+  allMenuItems: [],
   orders: [],
   orderStatusFilter: "all",
   orderSearch: "",
@@ -23,6 +24,14 @@ const adminState = {
   reviews: [],
   galleryImages: [],
   galleryLoaded: false,
+  studioConfig: null,
+  studioInputFile: null,
+  studioInputObjectUrl: null,
+  studioCustomRefFile: null,
+  studioCustomRefObjectUrl: null,
+  studioGalleryRefPath: "",
+  studioResult: null,
+  studioGenerating: false,
   draggedId: null,
   lastKnownNewOrders: null,
   pollTimer: null,
@@ -315,13 +324,36 @@ async function loadReviews() {
   renderReviewsList();
 }
 
+async function loadAllMenuItems() {
+  const data = await api("/api/admin/menu");
+  adminState.allMenuItems = data.items || [];
+  renderStudioDishSelect();
+}
+
+async function loadStudioConfig() {
+  try {
+    adminState.studioConfig = await api("/api/admin/photo-studio/config");
+    renderStudioConfig();
+  } catch (err) {
+    const pill = document.getElementById("studioStatusPill");
+    if (pill) {
+      pill.textContent = "Помилка конфігу";
+      pill.className = "studio-status-pill is-missing";
+    }
+    showToast(err.message, "error");
+  }
+}
+
 async function loadAllAdminData() {
   await Promise.all([
     loadStats(),
     loadMenu(),
+    loadAllMenuItems(),
     loadOrders(),
     loadPromos(),
     loadReviews(),
+    loadStudioConfig(),
+    ensureGalleryLoaded(true).then(() => renderStudioGallery()),
   ]);
 }
 
@@ -491,6 +523,14 @@ async function ensureGalleryLoaded(force = false) {
   adminState.galleryImages = data.images || [];
   adminState.galleryLoaded = true;
   populateGalleryFolders();
+  updateGeneratedCountBadge();
+}
+
+function updateGeneratedCountBadge() {
+  const badge = document.getElementById("navGeneratedCount");
+  if (!badge) return;
+  const count = adminState.galleryImages.filter((img) => img.is_generated || img.folder === "generated").length;
+  badge.textContent = String(count);
 }
 
 function populateGalleryFolders() {
@@ -893,6 +933,487 @@ function renderReviewsList() {
 }
 
 /* ===========================
+   AI PHOTO STUDIO (GEMINI)
+   =========================== */
+function renderStudioConfig() {
+  const cfg = adminState.studioConfig;
+  if (!cfg) return;
+
+  const pill = document.getElementById("studioStatusPill");
+  const alertEl = document.getElementById("studioConfigAlert");
+  const genBtn = document.getElementById("studioGenerateBtn");
+  if (pill) {
+    if (cfg.configured) {
+      pill.textContent = `✓ Gemini готовий (${cfg.model})`;
+      pill.className = "studio-status-pill is-ok";
+    } else {
+      pill.textContent = "⚠ GEMINI_API_KEY не задано";
+      pill.className = "studio-status-pill is-missing";
+    }
+  }
+  if (alertEl) alertEl.hidden = Boolean(cfg.configured);
+  if (genBtn && !adminState.studioGenerating) {
+    genBtn.disabled = !cfg.configured;
+  }
+
+  const presetSelect = document.getElementById("studioPreset");
+  if (presetSelect && Array.isArray(cfg.presets)) {
+    const prevPreset = presetSelect.value || cfg.default_preset;
+    presetSelect.innerHTML = cfg.presets
+      .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`)
+      .join("");
+    presetSelect.value = cfg.presets.some((p) => p.id === prevPreset)
+      ? prevPreset
+      : cfg.default_preset;
+  }
+
+  const refSelect = document.getElementById("studioRefSelect");
+  if (refSelect) {
+    const prevRef = adminState.studioGalleryRefPath || refSelect.value;
+    const refOptions = cfg.reference_options || [];
+    const refOpts = refOptions
+      .map((r) => `<option value="${escapeHtml(r.path)}">${escapeHtml(r.label)}</option>`)
+      .join("");
+    const hasGalleryOpt =
+      adminState.studioGalleryRefPath &&
+      !refOptions.some((r) => r.path === adminState.studioGalleryRefPath);
+    const galleryOptHtml = hasGalleryOpt
+      ? `<option value="${escapeHtml(adminState.studioGalleryRefPath)}" data-gallery-ref="true">Галерея сайту: ${escapeHtml(adminState.studioGalleryRefPath)}</option>`
+      : "";
+    refSelect.innerHTML =
+      refOpts +
+      galleryOptHtml +
+      `<option value="__custom__" ${adminState.studioCustomRefFile ? "" : "hidden"}>Власний завантажений еталон</option>` +
+      `<option value="">Без еталонного фото</option>`;
+    if (prevRef && Array.from(refSelect.options).some((o) => o.value === prevRef)) {
+      refSelect.value = prevRef;
+    }
+  }
+
+  applyStudioPreset(presetSelect?.value || cfg.default_preset, { onlyIfEmpty: true });
+  updateStudioReferencePreview();
+}
+
+function applyStudioPreset(presetId, { onlyIfEmpty = false } = {}) {
+  const cfg = adminState.studioConfig;
+  if (!cfg || !Array.isArray(cfg.presets)) return;
+  const preset = cfg.presets.find((p) => p.id === presetId);
+  if (!preset) return;
+
+  const promptEl = document.getElementById("studioPrompt");
+  if (promptEl && (!onlyIfEmpty || !promptEl.value.trim())) {
+    promptEl.value = preset.prompt || "";
+  }
+
+  const ratioEl = document.getElementById("studioAspectRatio");
+  if (ratioEl && preset.aspect_ratio) {
+    ratioEl.value = preset.aspect_ratio;
+  }
+
+  const refSelect = document.getElementById("studioRefSelect");
+  if (
+    refSelect &&
+    !adminState.studioCustomRefFile &&
+    !adminState.studioGalleryRefPath &&
+    preset.reference_image
+  ) {
+    if (Array.from(refSelect.options).some((o) => o.value === preset.reference_image)) {
+      refSelect.value = preset.reference_image;
+    }
+  }
+  updateStudioReferencePreview();
+}
+
+function updateStudioReferencePreview() {
+  const refSelect = document.getElementById("studioRefSelect");
+  const refPreview = document.getElementById("studioRefPreview");
+  const refNote = document.getElementById("studioRefNote");
+  if (!refPreview) return;
+
+  const val = refSelect?.value || "";
+  if (val === "__custom__" && adminState.studioCustomRefObjectUrl) {
+    refPreview.src = adminState.studioCustomRefObjectUrl;
+    refPreview.hidden = false;
+    if (refNote) refNote.textContent = `Власний: ${adminState.studioCustomRefFile?.name || "файл"}`;
+    return;
+  }
+
+  if (val && val !== "__custom__") {
+    refPreview.src = encodeURI(val);
+    refPreview.hidden = false;
+    if (refNote) refNote.textContent = val;
+    return;
+  }
+
+  refPreview.hidden = true;
+  if (refNote) refNote.textContent = "Еталонне фото вимкнено";
+}
+
+function suggestSlugFromFilename(filename) {
+  return (filename || "")
+    .replace(/\.[^.]+$/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+}
+
+function setStudioInputFile(file) {
+  if (!file) return;
+  if (adminState.studioInputObjectUrl) {
+    URL.revokeObjectURL(adminState.studioInputObjectUrl);
+  }
+  adminState.studioInputFile = file;
+  adminState.studioInputObjectUrl = URL.createObjectURL(file);
+
+  const preview = document.getElementById("studioInputPreview");
+  const empty = document.getElementById("studioDropzoneEmpty");
+  const beforeImg = document.getElementById("studioBeforeImg");
+  const beforeEmpty = document.getElementById("studioBeforeEmpty");
+  const slugEl = document.getElementById("studioSaveSlug");
+  const errEl = document.getElementById("studioError");
+
+  if (errEl) errEl.hidden = true;
+  if (preview) {
+    preview.src = adminState.studioInputObjectUrl;
+    preview.hidden = false;
+  }
+  if (empty) empty.hidden = true;
+  if (beforeImg) {
+    beforeImg.src = adminState.studioInputObjectUrl;
+    beforeImg.hidden = false;
+  }
+  if (beforeEmpty) beforeEmpty.hidden = true;
+
+  if (slugEl && !slugEl.value.trim()) {
+    slugEl.value = suggestSlugFromFilename(file.name) || "studio-dish";
+  }
+
+  updateStudioActionButtons();
+}
+
+function setStudioCustomRefFile(file) {
+  if (!file) return;
+  if (adminState.studioCustomRefObjectUrl) {
+    URL.revokeObjectURL(adminState.studioCustomRefObjectUrl);
+  }
+  adminState.studioCustomRefFile = file;
+  adminState.studioCustomRefObjectUrl = URL.createObjectURL(file);
+  adminState.studioGalleryRefPath = "";
+
+  const refSelect = document.getElementById("studioRefSelect");
+  if (refSelect) {
+    const customOpt = Array.from(refSelect.options).find((o) => o.value === "__custom__");
+    if (customOpt) customOpt.hidden = false;
+    refSelect.value = "__custom__";
+  }
+  updateStudioReferencePreview();
+  renderStudioRefGallery(document.getElementById("studioRefGallerySearch")?.value || "");
+}
+
+function populateStudioRefGalleryFolders() {
+  const select = document.getElementById("studioRefGalleryFolder");
+  if (!select) return;
+  const prev = select.value;
+  const counts = new Map();
+  for (const img of adminState.galleryImages) {
+    counts.set(img.folder, (counts.get(img.folder) || 0) + 1);
+  }
+  const folders = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b));
+  select.innerHTML =
+    `<option value="">Усі папки (${adminState.galleryImages.length})</option>` +
+    folders
+      .map(
+        (f) =>
+          `<option value="${escapeHtml(f)}">${escapeHtml(f)} (${counts.get(f)})</option>`
+      )
+      .join("");
+  if (prev && counts.has(prev)) select.value = prev;
+}
+
+function renderStudioRefGallery(filter = "") {
+  const grid = document.getElementById("studioRefGalleryGrid");
+  const currentRef = document.getElementById("studioRefSelect")?.value || "";
+  const selectedFolder = document.getElementById("studioRefGalleryFolder")?.value || "";
+  if (!grid) return;
+
+  const q = filter.trim().toLowerCase();
+  const list = adminState.galleryImages.filter((img) => {
+    if (selectedFolder && img.folder !== selectedFolder) return false;
+    if (!q) return true;
+    return (
+      img.path.toLowerCase().includes(q) ||
+      img.folder.toLowerCase().includes(q) ||
+      img.name.toLowerCase().includes(q)
+    );
+  });
+
+  if (list.length === 0) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:18px;font-size:0.82rem;color:var(--text-muted)">Нічого не знайдено.</div>`;
+    return;
+  }
+
+  grid.innerHTML = list
+    .map(
+      (img) => `
+      <button
+        type="button"
+        class="gallery-item${img.path === currentRef ? " is-selected" : ""}"
+        data-pick-ref-img="${escapeHtml(img.path)}"
+        title="${escapeHtml(img.path)}"
+      >
+        <img src="${escapeHtml(galleryImageUrl(img))}" alt="${escapeHtml(img.name)}" loading="lazy" />
+        <span>${escapeHtml(img.name)}</span>
+      </button>
+    `
+    )
+    .join("");
+}
+
+function setStudioGalleryReference(path) {
+  if (!path) return;
+  if (adminState.studioCustomRefObjectUrl) {
+    URL.revokeObjectURL(adminState.studioCustomRefObjectUrl);
+    adminState.studioCustomRefObjectUrl = null;
+  }
+  adminState.studioCustomRefFile = null;
+  adminState.studioGalleryRefPath = path;
+
+  const refSelect = document.getElementById("studioRefSelect");
+  if (refSelect) {
+    let existing = Array.from(refSelect.options).find((o) => o.value === path);
+    if (!existing) {
+      let galleryOpt = refSelect.querySelector('option[data-gallery-ref="true"]');
+      if (!galleryOpt) {
+        galleryOpt = document.createElement("option");
+        galleryOpt.dataset.galleryRef = "true";
+        const customOpt = Array.from(refSelect.options).find((o) => o.value === "__custom__");
+        refSelect.insertBefore(galleryOpt, customOpt || null);
+      }
+      galleryOpt.value = path;
+      galleryOpt.textContent = `Галерея сайту: ${path}`;
+      existing = galleryOpt;
+    }
+    const customOpt = Array.from(refSelect.options).find((o) => o.value === "__custom__");
+    if (customOpt) customOpt.hidden = true;
+    refSelect.value = path;
+  }
+
+  updateStudioReferencePreview();
+  renderStudioRefGallery(document.getElementById("studioRefGallerySearch")?.value || "");
+  const drawer = document.getElementById("studioRefGalleryDrawer");
+  if (drawer) drawer.hidden = true;
+  showToast(`Обрано еталон з галереї: ${path}`, "success", 2000);
+}
+
+function renderStudioDishSelect() {
+  const select = document.getElementById("studioAssignDishSelect");
+  if (!select) return;
+  const prev = select.value;
+  const items = adminState.allMenuItems || [];
+  const options = items
+    .map((item) => {
+      const missingTag = item.image === "imgs/placeholder.jpg" ? " [без фото]" : "";
+      return `<option value="${item.id}">${escapeHtml(item.name)} (#${item.id} • ${escapeHtml(item.category_label)})${missingTag}</option>`;
+    })
+    .join("");
+  select.innerHTML = `<option value="">— Не призначати зараз —</option>${options}`;
+  if (prev && items.some((i) => String(i.id) === prev)) {
+    select.value = prev;
+  }
+  updateStudioActionButtons();
+}
+
+function updateStudioActionButtons() {
+  const hasResult = Boolean(adminState.studioResult?.image_base64);
+  const hasDish = Boolean(document.getElementById("studioAssignDishSelect")?.value);
+  const saveBtn = document.getElementById("studioSaveBtn");
+  const saveAssignBtn = document.getElementById("studioSaveAssignBtn");
+  const regenBtn = document.getElementById("studioRegenerateBtn");
+  const genBtn = document.getElementById("studioGenerateBtn");
+
+  if (saveBtn) saveBtn.disabled = !hasResult || adminState.studioGenerating;
+  if (saveAssignBtn) saveAssignBtn.disabled = !hasResult || !hasDish || adminState.studioGenerating;
+  if (regenBtn) regenBtn.disabled = !adminState.studioInputFile || adminState.studioGenerating;
+  if (genBtn) {
+    const configured = Boolean(adminState.studioConfig?.configured);
+    genBtn.disabled = adminState.studioGenerating || (adminState.studioConfig !== null && !configured);
+    genBtn.textContent = adminState.studioGenerating
+      ? "Генерація через Gemini..."
+      : "✨ Згенерувати студійне фото";
+  }
+}
+
+async function runStudioGenerate() {
+  const errEl = document.getElementById("studioError");
+  const overlay = document.getElementById("studioLoadingOverlay");
+  const afterImg = document.getElementById("studioAfterImg");
+  const afterEmpty = document.getElementById("studioAfterEmpty");
+  const noteEl = document.getElementById("studioModelNote");
+  if (errEl) errEl.hidden = true;
+
+  if (!adminState.studioInputFile) {
+    if (errEl) {
+      errEl.textContent = "Спочатку завантажте вхідне фото страви.";
+      errEl.hidden = false;
+    }
+    return;
+  }
+
+  const preset = document.getElementById("studioPreset")?.value || "single_roll";
+  const aspectRatio = document.getElementById("studioAspectRatio")?.value || "3:2";
+  const prompt = document.getElementById("studioPrompt")?.value.trim() || "";
+  const extraNotes = document.getElementById("studioExtraNotes")?.value.trim() || "";
+  const refVal = document.getElementById("studioRefSelect")?.value || "";
+
+  if (!prompt && preset === "custom") {
+    if (errEl) {
+      errEl.textContent = "Для власного режиму введіть інструкцію редагування.";
+      errEl.hidden = false;
+    }
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("file", adminState.studioInputFile);
+  formData.append("preset", preset);
+  formData.append("prompt", prompt);
+  formData.append("extra_notes", extraNotes);
+  formData.append("aspect_ratio", aspectRatio);
+  if (refVal === "__custom__" && adminState.studioCustomRefFile) {
+    formData.append("reference_file", adminState.studioCustomRefFile);
+  } else if (refVal && refVal !== "__custom__") {
+    formData.append("reference_path", refVal);
+  }
+
+  adminState.studioGenerating = true;
+  if (overlay) overlay.hidden = false;
+  if (noteEl) noteEl.hidden = true;
+  updateStudioActionButtons();
+
+  try {
+    const res = await api("/api/admin/photo-studio/generate", {
+      method: "POST",
+      body: formData,
+    });
+    adminState.studioResult = res;
+    if (afterImg) {
+      afterImg.src = res.data_url;
+      afterImg.hidden = false;
+    }
+    if (afterEmpty) afterEmpty.hidden = true;
+    if (noteEl && res.note) {
+      noteEl.textContent = res.note;
+      noteEl.hidden = false;
+    }
+    showToast("Фото згенеровано! Перевірте та збережіть у галерею.", "success");
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    }
+    showToast(err.message, "error");
+  } finally {
+    adminState.studioGenerating = false;
+    if (overlay) overlay.hidden = true;
+    updateStudioActionButtons();
+  }
+}
+
+async function saveStudioResult(assignDishId = null) {
+  if (!adminState.studioResult?.image_base64) return;
+  const errEl = document.getElementById("studioError");
+  const saveBtn = document.getElementById("studioSaveBtn");
+  const saveAssignBtn = document.getElementById("studioSaveAssignBtn");
+  if (errEl) errEl.hidden = true;
+
+  const slug = document.getElementById("studioSaveSlug")?.value.trim() || "studio-dish";
+  const payload = {
+    image_base64: adminState.studioResult.image_base64,
+    mime_type: adminState.studioResult.mime_type || "image/jpeg",
+    slug,
+  };
+  if (assignDishId) payload.assign_dish_id = Number(assignDishId);
+
+  if (saveBtn) saveBtn.disabled = true;
+  if (saveAssignBtn) saveAssignBtn.disabled = true;
+  try {
+    const res = await api("/api/admin/photo-studio/save", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    await ensureGalleryLoaded(true);
+    renderStudioGallery();
+    if (res.assigned_dish_id) {
+      await Promise.all([loadMenu(), loadAllMenuItems(), loadStats()]);
+      showToast(`Збережено (${res.name}) і призначено страві #${res.assigned_dish_id}`, "success");
+    } else {
+      showToast(`Збережено в галерею: ${res.path}`, "success");
+    }
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    }
+    showToast(err.message, "error");
+  } finally {
+    updateStudioActionButtons();
+  }
+}
+
+function renderStudioGallery() {
+  const grid = document.getElementById("studioGalleryGrid");
+  if (!grid) return;
+
+  const generated = adminState.galleryImages
+    .filter((img) => img.is_generated || img.folder === "generated")
+    .slice()
+    .sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+
+  updateGeneratedCountBadge();
+
+  if (generated.length === 0) {
+    grid.innerHTML = `
+      <div class="empty-state" style="grid-column: 1 / -1">
+        <div class="empty-state__title">Згенерованих фото поки немає</div>
+        <p class="empty-state__text">Створіть перше студійне фото вище та натисніть «Зберегти в галерею».</p>
+      </div>
+    `;
+    return;
+  }
+
+  grid.innerHTML = generated
+    .map((img) => {
+      const assigned = (adminState.allMenuItems || []).filter((item) => item.image === img.path);
+      const assignedText =
+        assigned.length > 0
+          ? `Використовується: ${assigned.map((a) => `#${a.id} ${a.name}`).join(", ")}`
+          : "Не призначено жодній страві";
+      return `
+        <article class="studio-gallery-card">
+          <img src="${escapeHtml(galleryImageUrl(img))}" alt="${escapeHtml(img.name)}" class="studio-gallery-card__img" loading="lazy" />
+          <div class="studio-gallery-card__body">
+            <div class="studio-gallery-card__name" title="${escapeHtml(img.path)}">${escapeHtml(img.name)}</div>
+            <div class="studio-gallery-card__meta" title="${escapeHtml(assignedText)}">${escapeHtml(assignedText)}</div>
+            <div class="studio-gallery-card__actions">
+              <button type="button" class="btn btn--secondary btn--sm" data-studio-copy="${escapeHtml(img.path)}">
+                Копіювати шлях
+              </button>
+              <button type="button" class="btn btn--primary btn--sm" data-studio-assign="${escapeHtml(img.path)}">
+                Призначити
+              </button>
+              <button type="button" class="btn btn--ghost btn--sm" style="color:var(--danger)" data-studio-delete="${escapeHtml(img.name)}">
+                ✕
+              </button>
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+}
+
+/* ===========================
    EVENT WIRING
    =========================== */
 function initEvents() {
@@ -939,10 +1460,15 @@ function initEvents() {
       document.querySelectorAll(".admin-nav__btn[data-tab]").forEach((b) => {
         b.classList.toggle("is-active", b === btn);
       });
-      ["menu", "orders", "promos", "reviews", "tools"].forEach((tab) => {
+      ["menu", "orders", "promos", "reviews", "photo-studio", "tools"].forEach((tab) => {
         const panel = document.getElementById(`tab-${tab}`);
         if (panel) panel.hidden = tab !== adminState.activeTab;
       });
+      if (adminState.activeTab === "photo-studio") {
+        if (!adminState.studioConfig) loadStudioConfig();
+        ensureGalleryLoaded(true).then(() => renderStudioGallery());
+        if (adminState.allMenuItems.length === 0) loadAllMenuItems();
+      }
     });
   });
 
@@ -1367,6 +1893,166 @@ function initEvents() {
       showToast(`Синхронізовано ${res.total_items} страв у ${res.path}`, "success");
     } catch (err) {
       showToast(err.message, "error");
+    }
+  });
+
+  // AI Photo Studio events
+  const dropzone = document.getElementById("studioDropzone");
+  const inputFileEl = document.getElementById("studioInputFile");
+  dropzone?.addEventListener("click", () => inputFileEl?.click());
+  dropzone?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      inputFileEl?.click();
+    }
+  });
+  dropzone?.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("is-dragover");
+  });
+  dropzone?.addEventListener("dragleave", () => {
+    dropzone.classList.remove("is-dragover");
+  });
+  dropzone?.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("is-dragover");
+    const file = e.dataTransfer?.files?.[0];
+    if (file) setStudioInputFile(file);
+  });
+  inputFileEl?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) setStudioInputFile(file);
+  });
+
+  document.getElementById("studioRefSelect")?.addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (val !== "__custom__") {
+      if (adminState.studioCustomRefObjectUrl) {
+        URL.revokeObjectURL(adminState.studioCustomRefObjectUrl);
+        adminState.studioCustomRefObjectUrl = null;
+      }
+      adminState.studioCustomRefFile = null;
+      const customOpt = Array.from(e.target.options).find((o) => o.value === "__custom__");
+      if (customOpt) customOpt.hidden = true;
+      const selectedOpt = e.target.selectedOptions?.[0];
+      adminState.studioGalleryRefPath = selectedOpt?.dataset?.galleryRef === "true" ? val : "";
+    }
+    updateStudioReferencePreview();
+    renderStudioRefGallery(document.getElementById("studioRefGallerySearch")?.value || "");
+  });
+
+  document.getElementById("toggleStudioRefGalleryBtn")?.addEventListener("click", async () => {
+    const drawer = document.getElementById("studioRefGalleryDrawer");
+    if (!drawer) return;
+    if (drawer.hidden) {
+      await ensureGalleryLoaded(true);
+      populateStudioRefGalleryFolders();
+      renderStudioRefGallery(document.getElementById("studioRefGallerySearch")?.value || "");
+      drawer.hidden = false;
+    } else {
+      drawer.hidden = true;
+    }
+  });
+
+  document.getElementById("studioRefGalleryFolder")?.addEventListener("change", () => {
+    renderStudioRefGallery(document.getElementById("studioRefGallerySearch")?.value || "");
+  });
+
+  document.getElementById("studioRefGallerySearch")?.addEventListener("input", (e) => {
+    renderStudioRefGallery(e.target.value);
+  });
+
+  document.getElementById("studioRefGalleryGrid")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-pick-ref-img]");
+    if (!btn) return;
+    setStudioGalleryReference(btn.dataset.pickRefImg);
+  });
+
+  document.getElementById("studioRefFile")?.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) setStudioCustomRefFile(file);
+    e.target.value = "";
+  });
+
+  document.getElementById("studioPreset")?.addEventListener("change", (e) => {
+    applyStudioPreset(e.target.value, { onlyIfEmpty: false });
+  });
+
+  document.getElementById("studioAssignDishSelect")?.addEventListener("change", () => {
+    updateStudioActionButtons();
+  });
+
+  document.getElementById("studioGenerateBtn")?.addEventListener("click", runStudioGenerate);
+  document.getElementById("studioRegenerateBtn")?.addEventListener("click", runStudioGenerate);
+  document.getElementById("studioSaveBtn")?.addEventListener("click", () => saveStudioResult(null));
+  document.getElementById("studioSaveAssignBtn")?.addEventListener("click", () => {
+    const dishId = document.getElementById("studioAssignDishSelect")?.value;
+    if (!dishId) {
+      showToast("Оберіть страву зі списку", "error");
+      return;
+    }
+    saveStudioResult(dishId);
+  });
+
+  document.getElementById("refreshStudioGalleryBtn")?.addEventListener("click", async () => {
+    await Promise.all([ensureGalleryLoaded(true), loadAllMenuItems()]);
+    renderStudioGallery();
+    showToast("Галерею оновлено", "success", 1500);
+  });
+
+  document.getElementById("studioGalleryGrid")?.addEventListener("click", async (e) => {
+    const copyBtn = e.target.closest("[data-studio-copy]");
+    if (copyBtn) {
+      const path = copyBtn.dataset.studioCopy;
+      try {
+        await navigator.clipboard.writeText(path);
+        showToast(`Скопійовано: ${path}`, "success", 1800);
+      } catch {
+        showToast(path, "default", 2500);
+      }
+      return;
+    }
+
+    const assignBtn = e.target.closest("[data-studio-assign]");
+    if (assignBtn) {
+      const path = assignBtn.dataset.studioAssign;
+      const dishId = document.getElementById("studioAssignDishSelect")?.value;
+      if (!dishId) {
+        showToast("Спочатку оберіть страву у полі «Призначити страві» вище", "error");
+        return;
+      }
+      try {
+        await api(`/api/admin/menu/${dishId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ image: path }),
+        });
+        await Promise.all([loadMenu(), loadAllMenuItems(), loadStats()]);
+        renderStudioGallery();
+        showToast(`Фото призначено страві #${dishId}`, "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest("[data-studio-delete]");
+    if (delBtn) {
+      const filename = delBtn.dataset.studioDelete;
+      const ok = await askConfirm(
+        "Видалити згенероване фото?",
+        `Видалити файл «${filename}» із галереї назавжди?`
+      );
+      if (!ok) return;
+      try {
+        await api(`/api/admin/images/generated/${encodeURIComponent(filename)}`, {
+          method: "DELETE",
+        });
+        await ensureGalleryLoaded(true);
+        renderStudioGallery();
+        showToast("Фото видалено", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
     }
   });
 }

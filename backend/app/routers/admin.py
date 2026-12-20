@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 import sqlite3
@@ -14,6 +16,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Form,
     HTTPException,
     Query,
     Request,
@@ -36,9 +39,19 @@ from app.config import CATEGORY_META, get_settings
 from app.database import get_db
 from app.routers.orders import STATUS_LABELS
 from app.services.payments import payment_status_label
+from app.services.photo_studio import (
+    ALLOWED_ASPECT_RATIOS,
+    STUDIO_PRESETS,
+    PhotoStudioError,
+    detect_mime_type,
+    ext_from_mime,
+    generate_edited_photo,
+    get_studio_config,
+)
 from app.services.telegram import send_security_alert
 from app.schemas import (
     AdminDashboardStatsOut,
+    AdminGeneratedPhotoSaveIn,
     AdminLoginIn,
     AdminMenuItemCreateIn,
     AdminMenuItemOut,
@@ -52,6 +65,7 @@ from app.schemas import (
     OrderItemOut,
     ReviewOut,
     TopDishStat,
+    _validate_safe_image_path,
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -578,6 +592,7 @@ def admin_list_images(_admin: str = Depends(require_admin)) -> dict:
                     "name": file_path.name,
                     "folder": folder,
                     "is_upload": folder == "uploads",
+                    "is_generated": folder == "generated",
                     "mtime": int(file_path.stat().st_mtime),
                 }
             )
@@ -627,6 +642,261 @@ async def admin_upload_image(
 
     rel_path = f"imgs/uploads/{unique_name}"
     return {"path": rel_path, "name": unique_name}
+
+
+# ===========================
+# AI PHOTO STUDIO (GEMINI)
+# ===========================
+async def _read_and_validate_upload(upload: UploadFile, label: str) -> tuple[bytes, str]:
+    original_name = upload.filename or "photo.jpg"
+    ext = Path(original_name).suffix.lower()
+    if ext not in ALLOWED_IMAGE_EXTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{label}: дозволені лише зображення PNG, JPG, JPEG або WEBP",
+        )
+    content = await upload.read()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{label}: файл порожній",
+        )
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"{label}: максимальний розмір зображення — 10 МБ",
+        )
+    if not _has_valid_image_magic(content, ext):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{label}: файл пошкоджений або не є дійсним зображенням",
+        )
+    return content, detect_mime_type(ext)
+
+
+@router.get("/photo-studio/config")
+def admin_photo_studio_config(_admin: str = Depends(require_admin)) -> dict:
+    return get_studio_config(get_settings())
+
+
+@router.post("/photo-studio/generate")
+async def admin_photo_studio_generate(
+    file: UploadFile = File(...),
+    preset: str = Form("single_roll"),
+    prompt: str = Form(""),
+    extra_notes: str = Form(""),
+    aspect_ratio: str = Form("3:2"),
+    reference_path: str = Form(""),
+    reference_file: Optional[UploadFile] = File(None),
+    _admin: str = Depends(require_admin),
+) -> dict:
+    settings = get_settings()
+    if not settings.gemini_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GEMINI_API_KEY не налаштовано в .env. Додайте ключ і перезапустіть сервер.",
+        )
+
+    input_bytes, input_mime = await _read_and_validate_upload(file, "Вхідне фото")
+
+    chosen_ratio = aspect_ratio.strip() or "3:2"
+    if chosen_ratio not in ALLOWED_ASPECT_RATIOS:
+        chosen_ratio = "3:2"
+
+    preset_data = STUDIO_PRESETS.get(preset.strip(), STUDIO_PRESETS["single_roll"])
+    effective_prompt = prompt.strip() or preset_data.get("prompt", "").strip()
+    if not effective_prompt:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Введіть інструкцію для редагування фото або оберіть пресет.",
+        )
+
+    ref_bytes: bytes | None = None
+    ref_mime: str | None = None
+
+    if reference_file is not None and (reference_file.filename or "").strip():
+        ref_bytes, ref_mime = await _read_and_validate_upload(reference_file, "Еталонне фото")
+    elif reference_path.strip():
+        try:
+            safe_rel = _validate_safe_image_path(reference_path)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+        imgs_root = (settings.client_dir / "imgs").resolve()
+        candidate_path = (settings.client_dir / safe_rel).resolve()
+        try:
+            candidate_path.relative_to(imgs_root)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Некоректний шлях до еталонного зображення",
+            ) from exc
+        if not candidate_path.is_file():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Еталонне зображення не знайдено",
+            )
+        ref_ext = candidate_path.suffix.lower()
+        if ref_ext not in ALLOWED_IMAGE_EXTS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Непідтримуваний формат еталонного зображення",
+            )
+        ref_bytes = candidate_path.read_bytes()
+        ref_mime = detect_mime_type(ref_ext)
+
+    try:
+        result = await generate_edited_photo(
+            input_bytes=input_bytes,
+            input_mime=input_mime,
+            prompt=effective_prompt,
+            extra_notes=extra_notes,
+            reference_bytes=ref_bytes,
+            reference_mime=ref_mime,
+            aspect_ratio=chosen_ratio,
+            api_key=settings.gemini_api_key,
+            model=settings.gemini_image_model,
+        )
+    except PhotoStudioError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.message,
+        ) from exc
+
+    b64 = result["image_base64"]
+    mime = result["mime_type"]
+    return {
+        "image_base64": b64,
+        "mime_type": mime,
+        "data_url": f"data:{mime};base64,{b64}",
+        "model": result["model"],
+        "note": result["note"],
+    }
+
+
+@router.post("/photo-studio/save", status_code=status.HTTP_201_CREATED)
+def admin_photo_studio_save(
+    payload: AdminGeneratedPhotoSaveIn,
+    _admin: str = Depends(require_admin),
+) -> dict:
+    raw_b64 = payload.image_base64.strip()
+    if "," in raw_b64 and raw_b64.lower().startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1].strip()
+
+    try:
+        content = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Некоректні дані зображення (base64)",
+        ) from exc
+
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Зображення порожнє",
+        )
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Максимальний розмір зображення — 10 МБ",
+        )
+
+    ext = ext_from_mime(payload.mime_type)
+    if not _has_valid_image_magic(content, ext):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Згенерований файл не є дійсним зображенням",
+        )
+
+    # Verify target dish exists before writing the file to disk
+    if payload.assign_dish_id is not None:
+        with get_db() as conn:
+            dish_row = conn.execute(
+                "SELECT id FROM menu_items WHERE id = ?", (payload.assign_dish_id,)
+            ).fetchone()
+            if not dish_row:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Обрану страву не знайдено",
+                )
+
+    clean_slug = SAFE_SLUG_RE.sub("-", payload.slug).strip("-").lower()[:40] or "studio-dish"
+    unique_name = f"{int(time.time())}-{clean_slug}{ext}"
+
+    settings = get_settings()
+    gen_dir = settings.client_dir / "imgs" / "generated"
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    target = gen_dir / unique_name
+    counter = 1
+    while target.exists():
+        unique_name = f"{int(time.time())}-{clean_slug}-{counter}{ext}"
+        target = gen_dir / unique_name
+        counter += 1
+
+    target.write_bytes(content)
+    rel_path = f"imgs/generated/{unique_name}"
+
+    if payload.assign_dish_id is not None:
+        with get_db() as conn:
+            conn.execute(
+                "UPDATE menu_items SET image = ? WHERE id = ?",
+                (rel_path, payload.assign_dish_id),
+            )
+            _auto_sync_menu_json(conn)
+
+    return {
+        "path": rel_path,
+        "name": unique_name,
+        "assigned_dish_id": payload.assign_dish_id,
+    }
+
+
+@router.delete("/images/generated/{filename}")
+def admin_delete_generated_image(
+    filename: str,
+    _admin: str = Depends(require_admin),
+) -> dict:
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Некоректна назва файлу",
+        )
+
+    settings = get_settings()
+    gen_root = (settings.client_dir / "imgs" / "generated").resolve()
+    target = (gen_root / filename).resolve()
+    try:
+        target.relative_to(gen_root)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Некоректна назва файлу",
+        ) from exc
+
+    if not target.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Зображення не знайдено",
+        )
+
+    rel_path = f"imgs/generated/{filename}"
+    with get_db() as conn:
+        in_use = conn.execute(
+            "SELECT id, name FROM menu_items WHERE image = ? LIMIT 1",
+            (rel_path,),
+        ).fetchone()
+    if in_use:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Фото використовується у страві «{in_use['name']}» (ID {in_use['id']}). Спочатку змініть фото страви.",
+        )
+
+    target.unlink()
+    return {"deleted": True, "path": rel_path}
 
 
 # ===========================
